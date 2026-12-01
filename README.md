@@ -1,5 +1,7 @@
 # Snapicat
 
+> **This is a fork** of [boston-library/snapicat](https://github.com/boston-library/snapicat), originally published by Boston Public Library. It's maintained separately and uses the same [MIT License](LICENSE.txt). This fork doesn't include the original Azure deployment workflows.
+
 **Snapicat** is a monorepo for a **Worldcat OCLC** workflow app: upload Excel data, search variables against the OCLC API, and generate MARC/MARCXML for cataloging. It consists of a **Vite + React** frontend and an **Azure Functions** (Python) backend that talk to the [OCLC Worldcat Metadata API](https://developer.api.oclc.org/wc-metadata-v2#/). The backend can also be ran as a web server through utilizing Fastapi via `app.py` file.
 
 ## What it does
@@ -95,7 +97,7 @@ python app.py
 | [**docs/client.md**](docs/client.md) | Client setup, env vars, **core logic** (MSAL/auth, IndexedDB, storage, pagination), and where to make edits. |
 | [**docs/server.md**](docs/server.md) | Server setup (venv, Azure Functions, standalone), **core logic** (OCLC token manager, OCLC service, auth validation, APIs), and where to make edits. |
 | [**docs/infrastructure.md**](docs/infrastructure.md) | Azure components (Storage static website, Front Door/CDN, Function App, Entra ID), custom domain flow, and how they connect. |
-| [**docs/deployment.md**](docs/deployment.md) | CI/CD (GitHub Actions), triggers and environments, required GitHub vars/secrets, and post-deploy (CORS, custom domain, Entra redirect URIs). |
+| [**docs/deployment.md**](docs/deployment.md) | Manual deployment, plus reference docs for the original project's Azure workflows, which this fork doesn't include. |
 | [**docs/contribution.md**](docs/contribution.md) | Branch naming, commit messages, PR guidelines, and Biome setup (client). |
 
-Workflows: `.github/workflows/deploy-client.yml` and `.github/workflows/deploy-server.yml`.
+To run the server tests, see [Dependencies and tests](docs/server.md#dependencies-and-tests).
