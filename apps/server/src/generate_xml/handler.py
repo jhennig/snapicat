@@ -1,6 +1,7 @@
 """Azure Function HTTP handler for generating MARC/MARCXML from OCLC numbers."""
 
 import azure.functions as func
+import base64
 import json
 import logging
 from typing import List, Literal
@@ -90,34 +91,28 @@ async def main(req: func.HttpRequest) -> func.HttpResponse:
             )
 
         # Generate XML with specified format
-        xml_content = await oclc_service.generate_xml(xml_request.books, xml_request.format)
+        content, missing = await oclc_service.generate_xml(xml_request.books, xml_request.format)
 
-        if not xml_content:
+        if len(missing) == len(xml_request.books):
             return func.HttpResponse(
                 json.dumps({
                     "success": False,
-                    "error": "No records found for the provided OCLC numbers"
+                    "error": "None of the requested records could be downloaded",
+                    "missing": missing
                 }),
                 status_code=404,
                 headers={"Content-Type": "application/json"}
             )
 
-        # Set appropriate content type and filename based on format
-        if xml_request.format == "marcxml":
-            content_type = "application/xml"
-            filename = "oclc_records_marcxml.xml"
-        else:
-            content_type = "application/marc"
-            filename = "oclc_records.marc"
-
-        # Return XML response
+        # Base64 keeps binary MARC unchanged and lets us report missing records with the file
         return func.HttpResponse(
-            xml_content if isinstance(xml_content, (str, bytes)) else str(xml_content),
+            json.dumps({
+                "success": True,
+                "content_base64": base64.b64encode(content).decode("ascii"),
+                "missing": missing
+            }),
             status_code=200,
-            headers={
-                "Content-Type": content_type,
-                "Content-Disposition": f"attachment; filename={filename}"
-            }
+            headers={"Content-Type": "application/json"}
         )
 
     except ValueError as e:

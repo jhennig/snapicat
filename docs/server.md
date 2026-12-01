@@ -210,7 +210,7 @@ apps/server/
 The server exposes two HTTP APIs used by the client:
 
 - **`POST /api/search_books`** — Accepts a list of “books” (criteria objects with fields like ti, au, etc.), builds OCLC search queries, calls the Worldcat Metadata API, and returns brief-bib results (e.g. OCLC number, title, creator) plus remaining API quota.
-- **`POST /api/generate_xml`** — Accepts a list of OCLC numbers and a format (`marcxml` or `marc`), fetches each record from OCLC, and returns a single combined MARCXML or MARC file as a download.
+- **`POST /api/generate_xml`** — Accepts a list of OCLC numbers and a format (`marcxml` or `marc`). Returns JSON with the combined file in `content_base64` and any OCLC numbers that couldn't be included in `missing`. Decode `content_base64` to get the file. Returns 404 if no records could be downloaded.
 
 Both endpoints **validate the request** using an **Azure AD JWT** (Bearer token). If the token is missing or invalid, the server returns 401. All OCLC calls use a **shared OCLC OAuth token** obtained and cached by `OCLCTokenManager`.
 
@@ -241,7 +241,7 @@ Application logic lives under **`apps/server/src/`** (handlers and shared code).
   - **Query building:** Criteria keys are OCLC index codes such as `ti` and `au`. Keys can include an operator, such as `AND au:`. Complete custom queries keep their operators, parentheses and quotation marks. If a custom query starts with `AND`, `OR` or `NOT`, it's added to the row's own search. Blank `{}` terms are removed. Rows with nothing to search for are skipped and show an error. If the first field can't start an OCLC query, `kw:book AND` is added, except in complete custom queries that use `OR`, where it would change the meaning.
   - **Response parsing:** The first brief record is mapped back to a flat structure with original criteria fields plus “retrieved” fields (e.g. `ti_new`, `oclc_number`), and optional `error` for no-results or API errors.
 - **XML flow:**  
-  - **`generate_xml(oclc_numbers, format_type)`** fetches each OCLC number from `GET .../manage/bibs/{oclc_number}` with `Accept: application/marcxml+xml` or `application/marc`, then **`_combine_xml`** concatenates the records into one MARCXML collection or MARC file and returns the string.
+  - **`generate_xml(oclc_numbers, format_type)`** fetches each record from `GET .../manage/bibs/{oclc_number}` and checks that it's usable. It returns the combined file as bytes, plus a list of missing OCLC numbers. Binary MARC is never decoded as text.
 
 ### 7.5 Constants (`src/shared/constants.py`)
 

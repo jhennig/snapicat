@@ -9,12 +9,16 @@ import uuid
 import os
 from urllib.parse import quote
 import time
+import xml.etree.ElementTree as ET
 
 from .oclc_token_manager import OCLCTokenManager
 from .constants import (
     OCLC_API_BASE_URL, BATCH_SIZE,
     DEFAULT_HEADERS, ERROR_MESSAGES
 )
+
+MARCXML_NAMESPACE = 'http://www.loc.gov/MARC21/slim'
+ET.register_namespace('', MARCXML_NAMESPACE)
 
 class OCLCService:
     """Service for interacting with OCLC API"""
@@ -524,8 +528,8 @@ class OCLCService:
 
         return accumulator
 
-    async def generate_xml(self, oclc_numbers: List[str], format_type: str = "marcxml") -> str:
-        """Generate XML for given OCLC numbers with specified format
+    async def generate_xml(self, oclc_numbers: List[str], format_type: str = "marcxml") -> tuple[bytes, List[str]]:
+        """Return one combined file and the OCLC numbers that could not be included
 
         Args:
             oclc_numbers: List of OCLC numbers to fetch
@@ -545,7 +549,7 @@ class OCLCService:
             'Accept': accept_header
         }
 
-        async def fetch_one(oclc_number: str) -> Optional[str]:
+        async def fetch_one(oclc_number: str) -> Optional[Any]:
             try:
                 async with self._sem:
                     response = await asyncio.to_thread(
@@ -557,53 +561,48 @@ class OCLCService:
                 response.raise_for_status()
                 if int(response.headers.get('x-ratelimit-remaining-day', '1')) == 0:
                     logging.warning(f"[{self._correlation_id}] Rate limit may be exceeded soon - remaining day is 0")
-                return response.text
+                # Use the original bytes: decoding binary MARC can corrupt it
+                return self._read_marc_record(response.content, format_type)
             except Exception as e:
                 logging.error(f"[{self._correlation_id}] Error fetching data for OCLC number {oclc_number}: {str(e)}")
                 return None
 
-        xml_records = [r for r in await asyncio.gather(*[fetch_one(n) for n in oclc_numbers]) if r]
+        records = await asyncio.gather(*[fetch_one(n) for n in oclc_numbers])
+        missing = [number for number, record in zip(oclc_numbers, records) if record is None]
+        included = [record for record in records if record is not None]
+        return self._combine_records(included, format_type), missing
 
-        return self._combine_xml(xml_records, format_type)
+    @staticmethod
+    def _read_marc_record(content: bytes, format_type: str) -> Any:
+        """Read one downloaded record, or raise ValueError if it is not usable"""
+        if format_type == "marc":
+            record = content.rstrip(b'\r\n')
+            if not record.endswith(b'\x1d'):
+                raise ValueError("Response is not a complete MARC record")
+            return record
 
-    def _combine_xml(self, xml_records: List[str], format_type: str) -> str:
-        """Combine multiple records into single document based on format type"""
-        if not xml_records:
-            if format_type == "marcxml":
-                return '<?xml version="1.0" encoding="UTF-8"?>\n<collection xmlns="http://www.loc.gov/MARC21/slim">\n</collection>'
-            else:  # marc format
-                return ''  # Empty MARC file
+        try:
+            root = ET.fromstring(content)
+        except ET.ParseError as e:
+            raise ValueError(f"Response is not valid XML: {e}") from e
 
-        if format_type == "marcxml":
-            # Handle MARCXML format
-            combined = '<?xml version="1.0" encoding="UTF-8"?>\n'
-            combined += '<collection xmlns="http://www.loc.gov/MARC21/slim">\n'
+        record = next((el for el in root.iter() if el.tag in ('record', f'{{{MARCXML_NAMESPACE}}}record')), None)
+        if record is None:
+            raise ValueError("Response does not contain a MARCXML record")
 
-            for xml_record in xml_records:
-                try:
-                    start = xml_record.find('<record')
-                    end = xml_record.find('</record>') + 9
-                    if start != -1 and end != -1:
-                        combined += '  ' + xml_record[start:end] + '\n'
-                except Exception as e:
-                    logging.warning(f"[{self._correlation_id}] Error processing MARCXML record: {str(e)}")
-                    continue
+        for element in record.iter():
+            if not element.tag.startswith('{'):
+                element.tag = f'{{{MARCXML_NAMESPACE}}}{element.tag}'
+        record.tail = None
+        return record
 
-            combined += '</collection>'
-        else:  # marc format
-            # Handle raw MARC format - just concatenate the records
-            combined = ''
-            for marc_record in xml_records:
-                try:
-                    # Raw MARC data is usually binary/text, just concatenate
-                    combined += marc_record + '\n'
-                except Exception as e:
-                    logging.warning(f"[{self._correlation_id}] Error processing MARC record: {str(e)}")
-                    continue
+    @staticmethod
+    def _combine_records(records: List[Any], format_type: str) -> bytes:
+        """Combine records into one file"""
+        if format_type == "marc":
+            # Each binary record already has an end marker, so nothing goes between them
+            return b''.join(records)
 
-        return combined
-
-    def _combine_marc_xml(self, xml_records: List[str]) -> str:
-        """Combine multiple MARCXML records into single document (legacy method)"""
-        # Keep this method for backward compatibility, but redirect to new method
-        return self._combine_xml(xml_records, "marcxml")
+        collection = ET.Element(f'{{{MARCXML_NAMESPACE}}}collection')
+        collection.extend(records)
+        return ET.tostring(collection, encoding='utf-8', xml_declaration=True)
