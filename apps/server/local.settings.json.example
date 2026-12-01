@@ -6,6 +6,7 @@
     "OCLC_WSKEY": "your-oclc-wskey",
     "OCLC_SECRET": "your-oclc-secret",
     "AZURE_TENANT_ID": "your-azure-tenant-id",
-    "AZURE_CLIENT_ID": "your-azure-client-id"
+    "AZURE_CLIENT_ID": "your-azure-client-id",
+    "ALLOWED_ROLES": "BPLOCLC.Admin,BPLOCLC.User"
   }
 }

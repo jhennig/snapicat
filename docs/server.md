@@ -224,6 +224,7 @@ Application logic lives under **`apps/server/src/`** (handlers and shared code).
 - It fetches **JWKS** (public keys) from Azure AD using `AZURE_TENANT_ID` and caches them (`get_jwks()`).
 - The token is verified with **PyJWT** for signature, audience (`AZURE_CLIENT_ID`), issuer, and expiry. If valid, it returns the decoded payload; otherwise `None` (and the function returns 401).
 - Used by both `search_books` and `generate_xml` before any business logic.
+- **`has_allowed_role(decoded_token)`** then checks the token's `roles`. Users without an allowed role get a 403 error before the app contacts OCLC. To change the allowed roles, set `ALLOWED_ROLES` to a comma-separated list (default: `BPLOCLC.Admin,BPLOCLC.User`) and update `ALLOWED_ROLES` in the client's `src/context/authContext.tsx` to match. If the server setting is empty, no one is allowed.
 
 ### 7.3 OCLC token manager (`src/shared/oclc_token_manager.py`)
 
