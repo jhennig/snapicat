@@ -161,6 +161,8 @@ This is not documented step-by-step here; treat it as a code-level change rather
 
 ## 4. GitHub Actions and Azure (OIDC)
 
+> **Fork note:** this fork doesn't include the Azure deployment workflows. This section is kept for reference.
+
 Deployments from **GitHub Actions** use **OpenID Connect (OIDC)** to sign in to Azure so you do **not** store long-lived Azure client secrets in GitHub. That requires a dedicated **Microsoft Entra ID app registration** for GitHub (what older runbooks often call the “GitHub Actions app” for Azure).
 
 **Step-by-step (Entra ID + Azure RBAC):**

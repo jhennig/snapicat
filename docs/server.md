@@ -72,6 +72,32 @@ Then edit `apps/server/.env`. Variables match the table in `.env.example`: `OCLC
 
 ---
 
+### Dependencies and tests
+
+Run these commands from `apps/server` with the virtual environment active.
+
+- `requirements.in` lists the direct dependencies. `requirements.txt` pins exact versions of these and everything they need.
+- `requirements-dev.in` and `requirements-dev.txt` do the same for the test tools.
+
+Don't edit the `.txt` files by hand. To change a dependency, edit its `.in` file, then use Python 3.12 to regenerate both `.txt` files. Add `--upgrade` to both `pip-compile` commands to move to newer versions.
+
+```sh
+pip install pip-tools
+pip-compile --strip-extras requirements.in
+pip-compile --strip-extras requirements-dev.in
+```
+
+To run the tests:
+
+```sh
+pip install -r requirements.txt -r requirements-dev.txt
+python -m pytest
+```
+
+The tests use made-up data and block network calls made through `requests`, so they don't need OCLC credentials. Tests marked `known_issue` record **current behavior that is a known problem**, not how the app should work. When you fix a problem, update its test to expect the correct result and remove the marker. To list them, run `python -m pytest -m known_issue --collect-only -q`.
+
+---
+
 ## 3. Azure Functions Core Tools
 
 - Install Azure Functions Core Tools (if not already):

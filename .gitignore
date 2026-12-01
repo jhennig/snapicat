@@ -1,2 +1,5 @@
 .git/
 .DS_Store
+
+# Local planning notes (not for the repo)
+/snapicat-evaluation.md

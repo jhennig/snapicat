@@ -1,46 +1,19 @@
 # Deployment
 
+> **Fork note:** this fork doesn't include the Azure deployment workflows. The Azure + GitHub Actions section describes the original project's workflows and is kept for reference. To deploy this fork, see [Alternate deployment](#2-alternate-deployment).
+
 This document describes how to deploy the snAPIcat client and server. It is split into:
 
-- **Microsoft Azure + GitHub Actions** — Step-by-step use of the included workflows that build and deploy to Azure (Storage static website and Function App), with placeholders and environment variables instead of organization-specific names.
+- **Microsoft Azure + GitHub Actions** — Reference for the original project's workflows that build and deploy to Azure (Storage static website and Function App), with placeholders and environment variables instead of organization-specific names.
 - **Alternate Deployment** — Basic guidance for building and deploying without Azure or GitHub Actions (e.g. other CI, manual deploy, other hosts).
 
 For the role of each Azure component (Storage, Front Door, Function App, Entra ID), see [Infrastructure](./infrastructure.md).
 
 ---
 
-## CODEOWNERS and branch protection (who approves PRs to main)
-
-This section explains how **CODEOWNERS** and **branch protection** work together so you know when approval from @KeithGillette is required.
-
-### What CODEOWNERS does (and does not do)
-
-- **CODEOWNERS** (`.github/CODEOWNERS`) only **assigns** “owners” to paths in the repo. It does **not** by itself block or allow any merges.
-- In this repo, the file contains: **`@KeithGillette`** & **`@bts-ssingh`**
-  - The **`*`** means **every file** in the repository is owned by @KeithGillette.
-  - So he is the code owner for **all** paths (not only `.github/` or any subset).
-
-### When is approval required?
-
-- **Only when branch protection is set up for that branch.**  
-  GitHub can require “review from Code Owners” **per branch**:
-  - **Every PR whose *base* branch is `main`** must get an approval from the code owner(s) of the **files changed in that PR**.
-  - Because we use `@KeithGillette` & `@bts-ssingh` as the owners of this repository, so **every PR into main** needs approval from one of them (once branch protection is enabled).
-
-### If you run this repo on your own infrastructure
-
-If you deploy this codebase on your own EC2, Azure, or other host and use your own CI/CD or review process:
-
-- You can **replace** `.github/CODEOWNERS` with your own (your team’s usernames and paths), or
-- **Delete** `.github/CODEOWNERS` in your fork/copy if you do not want owner-based review.
-
-Branch protection and CODEOWNERS are repo settings; they are independent of your workflows. Adjust or remove them to match your own policy.
-
----
-
 ## 1. Microsoft Azure + GitHub Actions
 
-The repository includes GitHub Actions workflows that build the client and server and deploy them to Azure. They use **OIDC** (OpenID Connect) to authenticate to Azure from GitHub, so no long-lived Azure secrets are stored in the repo.
+The original repository includes GitHub Actions workflows that build the client and server and deploy them to Azure. They use **OIDC** (OpenID Connect) to authenticate to Azure from GitHub, so no long-lived Azure secrets are stored in the repo.
 
 ### 1.1 Triggers and environments
 
@@ -51,8 +24,8 @@ The repository includes GitHub Actions workflows that build the client and serve
 
 Workflow files:
 
-- [`.github/workflows/deploy-client.yml`](../.github/workflows/deploy-client.yml) — client
-- [`.github/workflows/deploy-server.yml`](../.github/workflows/deploy-server.yml) — server
+- [`deploy-client.yml` in the original project](https://github.com/boston-library/snapicat/blob/e8f995b758d59c0d686358431a38b70d456601ac/.github/workflows/deploy-client.yml) — client
+- [`deploy-server.yml` in the original project](https://github.com/boston-library/snapicat/blob/e8f995b758d59c0d686358431a38b70d456601ac/.github/workflows/deploy-server.yml) — server
 
 Configure **develop** and **production** environments in the repo (Settings → Environments). You can use different Azure resources per environment (e.g. different Storage accounts and Function Apps) by setting different variables per environment.
 
