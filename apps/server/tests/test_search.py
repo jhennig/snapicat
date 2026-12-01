@@ -1,7 +1,8 @@
-"""Characterization tests: how OCLC searches work today."""
+"""Tests for OCLC searches."""
 
 import asyncio
 import json
+from urllib.parse import parse_qs, urlsplit
 
 import pytest
 import requests
@@ -22,29 +23,102 @@ def test_builds_query(service, criteria, custom_query, expected):
     assert service._build_search_query(criteria, custom_query) == expected
 
 
-@pytest.mark.known_issue
-def test_row_without_search_values_searches_for_kw_book(service):
-    """Should skip the row: this can return an unrelated record."""
-    assert service._build_search_query({"rowId": 1, "!barcode": "123"}, "") == "kw:book"
+@pytest.mark.parametrize(
+    "criteria, custom_query, expected",
+    [
+        ({"ti": "Dune"}, "ti:{} AND au:{}", "ti:Dune"),
+        ({"ti": "Dune"}, "au:{} AND ti:{}", "ti:Dune"),
+        ({"ti": "Dune"}, "bn:{} OR ti:{}", "ti:Dune"),
+        ({"ti": "Dune"}, "ti:{} NOT au:{}", "ti:Dune"),
+        ({"ti": "Dune"}, "ti:{} AND NOT au:{}", "ti:Dune"),
+        ({"ti": "Dune"}, "(bn:{} OR in:{}) AND ti:{}", "ti:Dune"),
+        ({"ti": "Dune", "in": "1"}, "(bn:{} OR in:{}) AND ti:{}", "(in:1) AND ti:Dune"),
+        ({"ti": "Dune"}, "ti:{} & au:{}", "ti:Dune"),
+        ({"ti": "This AND (That)"}, "ti:{} AND au:{}", "ti:This AND (That)"),
+    ],
+)
+def test_removes_blank_placeholders(service, criteria, custom_query, expected):
+    assert service._build_search_query(criteria, custom_query) == expected
 
 
-@pytest.mark.known_issue
-def test_missing_placeholder_value_leaves_empty_term(service):
-    """Should not send a search term with no value."""
-    assert service._build_search_query({"ti": "Dune"}, "ti:{} AND au:{}") == "ti:Dune AND au:"
+@pytest.mark.parametrize(
+    "criteria, custom_query",
+    [
+        ({"rowId": 1, "!barcode": "123"}, ""),
+        ({"ti": " ", "au": None}, ""),
+        ({"search_query": "ti:Old search"}, ""),
+        ({"ti": ""}, "ti:{} AND la:eng"),
+        ({"ti": ""}, "AND la:eng"),
+        ({"au": "Herbert"}, "ti:{} NOT au:{}"),
+        ({"NOT au:": "Herbert"}, ""),
+    ],
+)
+def test_skips_rows_with_nothing_safe_to_search(service, criteria, custom_query):
+    assert service._build_search_query(criteria, custom_query) == ""
 
 
-@pytest.mark.known_issue
-def test_custom_query_without_placeholders_changes_or_to_and(service):
-    """Should keep the OR the user typed."""
-    assert service._build_search_query({}, "ti:Emma OR au:Austen") == "ti:Emma AND au:Austen"
+def test_skipped_row_shows_error_without_contacting_oclc(service):
+    results, _ = asyncio.run(service.batch_search([{"rowId": 7, "!barcode": "123"}], "", "bestMatch", False))
+    assert results[0]["error"] == "Not searched: this row has no usable search values"
+    assert results[0]["rowId"] == 7
+    assert results[0]["!barcode"] == "123"
 
 
-@pytest.mark.known_issue
-def test_documented_operator_keys_build_invalid_query(service):
-    """The SearchRequestDTO example uses this key format, but it doesn't work."""
-    query = service._build_search_query({"ti:": "Dune", "AND au:": "Herbert"}, "")
-    assert query == "ti::Dune AND AND au::Herbert"
+@pytest.mark.parametrize(
+    "custom_query, expected",
+    [
+        ("ti:Emma OR au:Austen", "ti:Emma OR au:Austen"),
+        ("ti:Emma NOT au:Austen", "ti:Emma NOT au:Austen"),
+        ('(ti:"Emma" OR ti:Persuasion) AND au:Austen', '(ti:"Emma" OR ti:Persuasion) AND au:Austen'),
+        ("ti:Emma & au:Austen", "ti:Emma AND au:Austen"),
+        ("ti:Emma &itemSubType=book-printbook", "ti:Emma &itemSubType=book-printbook"),
+        ("yr:1815 AND ti:Emma", "kw:book AND yr:1815 AND ti:Emma"),
+        ("yr:1815 OR ti:Emma", "yr:1815 OR ti:Emma"),
+        ("NOT la:fre", "ti:Dune NOT la:fre"),
+        ("AND au:{}", "ti:Dune"),
+    ],
+)
+def test_keeps_custom_query_meaning(service, custom_query, expected):
+    assert service._build_search_query({"ti": "Dune"}, custom_query) == expected
+
+
+def test_accepts_documented_operator_keys(service):
+    criteria = {"ti:": "Dune", "AND au:": "Herbert", "OR bn:": "123", "NOT la:": "fre"}
+    assert service._build_search_query(criteria, "") == "ti:Dune AND au:Herbert OR bn:123 NOT la:fre"
+    assert service._build_search_query(criteria, "au:{}") == "au:Herbert"
+
+
+def test_retries_and_repeat_searches_send_the_same_query(service, monkeypatch):
+    urls = []
+
+    def fail(session, request, **kwargs):
+        urls.append(request.url)
+        raise requests.ConnectionError("made-up failure")
+
+    monkeypatch.setattr(requests.Session, "send", fail)
+    service._retry_delay = 0
+    criteria = {"rowId": 1, "ti": "Dune"}
+    for _ in range(2):
+        asyncio.run(service.batch_search([criteria], "", "bestMatch", False))
+
+    assert len(urls) == 6
+    assert len(set(urls)) == 1
+    assert "search_query" not in urls[0]
+
+
+@pytest.mark.parametrize("custom_query", ["", "ti:{}"])
+def test_special_characters_stay_in_the_search(service, monkeypatch, make_response, custom_query):
+    urls = []
+
+    def send(session, request, **kwargs):
+        urls.append(request.url)
+        return make_response('{"numberOfRecords": 0}')
+
+    monkeypatch.setattr(requests.Session, "send", send)
+    asyncio.run(service.batch_search([{"ti": "C# & C++"}], custom_query, "bestMatch", False))
+
+    params = parse_qs(urlsplit(urls[0]).query)
+    assert params == {"q": ["ti:C# & C++"], "orderBy": ["bestMatch"]}
 
 
 def run_search(service, monkeypatch, response, criteria):
