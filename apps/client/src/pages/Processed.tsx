@@ -19,6 +19,10 @@ const Processed = () => {
 	const [showConfirm, setShowConfirm] = useState(false)
 	const [isGeneratingMARCXML, setIsGeneratingMARCXML] = useState(false)
 	const [isGeneratingMARC, setIsGeneratingMARC] = useState(false)
+	const [exportWarning, setExportWarning] = useState<{
+		missing: string[]
+		withoutNumber: number
+	} | null>(null)
 	const generateXMLMutation = useGenerateXML()
 
 	const loadProcessedRecords = async () => {
@@ -162,6 +166,7 @@ const Processed = () => {
 			return
 		}
 
+		setExportWarning(null)
 		if (format === 'marcxml') {
 			setIsGeneratingMARCXML(true)
 		} else {
@@ -187,7 +192,10 @@ const Processed = () => {
 				format,
 			})
 
-			const blob = new Blob([response], {
+			const bytes = Uint8Array.from(window.atob(response.content_base64), (char) =>
+				char.charCodeAt(0),
+			)
+			const blob = new Blob([bytes], {
 				type: format === 'marcxml' ? 'application/xml' : 'application/octet-stream',
 			})
 			const url = window.URL.createObjectURL(blob)
@@ -198,6 +206,17 @@ const Processed = () => {
 			link.click()
 			document.body.removeChild(link)
 			window.URL.revokeObjectURL(url)
+
+			const withoutNumber = processedRecords.length - oclcNumbers.length
+			if (response.missing.length > 0 || withoutNumber > 0) {
+				setExportWarning({ missing: response.missing, withoutNumber })
+				toast({
+					title: 'Export Incomplete',
+					description: 'Some records are missing from the file. See the list on this page.',
+					variant: 'destructive',
+				})
+				return
+			}
 
 			toast({
 				title: format === 'marcxml' ? 'XML Generated' : 'MARC Generated',
@@ -228,6 +247,7 @@ const Processed = () => {
 		localStorage.removeItem('processed_columnOrder')
 		setProcessedRecords([])
 		setColumnOrder([])
+		setExportWarning(null)
 		setShowConfirm(false)
 		toast({
 			title: 'Processed Data Cleared',
@@ -285,6 +305,25 @@ const Processed = () => {
 					</Button>
 				</div>
 			</div>
+
+			{exportWarning && (
+				<Card role='alert' className='border-destructive'>
+					<CardHeader>
+						<CardTitle>Some records are missing from the last export</CardTitle>
+					</CardHeader>
+					<CardContent className='space-y-2 text-sm'>
+						{exportWarning.missing.length > 0 && (
+							<p className='break-words'>
+								Couldn't download these OCLC numbers ({exportWarning.missing.length}):{' '}
+								{exportWarning.missing.join(', ')}
+							</p>
+						)}
+						{exportWarning.withoutNumber > 0 && (
+							<p>Rows without an OCLC number: {exportWarning.withoutNumber}</p>
+						)}
+					</CardContent>
+				</Card>
+			)}
 
 			<Card>
 				<CardHeader>
