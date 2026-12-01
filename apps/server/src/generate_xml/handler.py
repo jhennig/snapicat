@@ -10,7 +10,7 @@ import uuid
 
 from src.shared.oclc_service import OCLCService
 from src.shared.oclc_token_manager import OCLCTokenManager
-from src.shared.auth_token_validation import validate_token
+from src.shared.auth_token_validation import has_allowed_role, validate_token
 
 class GenerateXmlRequestDTO(BaseModel):
     """Data Transfer Object for XML generation request"""
@@ -34,6 +34,18 @@ async def main(req: func.HttpRequest) -> func.HttpResponse:
                     "message": "Invalid token"
                 }),
                 status_code=401,
+                headers={"Content-Type": "application/json"}
+            )
+
+        if not has_allowed_role(decoded_token):
+            logging.warning(f"[{correlation_id}] User does not have an allowed role")
+            return func.HttpResponse(
+                json.dumps({
+                    "success": False,
+                    "error": "Forbidden",
+                    "message": "Your account does not have an allowed role"
+                }),
+                status_code=403,
                 headers={"Content-Type": "application/json"}
             )
 

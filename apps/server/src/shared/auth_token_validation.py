@@ -14,6 +14,18 @@ from .constants import (
     AZURE_AD_ISSUER_BASE, AZURE_AD_DISCOVERY_PATH
 )
 
+# Keep in sync with ALLOWED_ROLES in apps/client/src/context/authContext.tsx
+DEFAULT_ALLOWED_ROLES = "BPLOCLC.Admin,BPLOCLC.User"
+
+
+def has_allowed_role(decoded_token: Dict[str, Any]) -> bool:
+    """Check the roles in a validated token. An empty ALLOWED_ROLES setting allows no one."""
+    setting = os.environ.get("ALLOWED_ROLES", DEFAULT_ALLOWED_ROLES)
+    allowed = {role.strip() for role in setting.split(",") if role.strip()}
+    roles = decoded_token.get("roles")
+    return isinstance(roles, list) and any(role in allowed for role in roles)
+
+
 class TokenValidationError(Exception):
     """Custom exception for token validation errors"""
     pass
