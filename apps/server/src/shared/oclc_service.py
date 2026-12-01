@@ -76,23 +76,24 @@ class OCLCService:
 
     async def _search_single_record(self, criteria: Dict[str, Any], append_query: str, sorting_order: str, isRefining: bool) -> Dict[str, Any]:
         """Search for a single record using OCLC API with retry mechanism"""
+        # Don't modify the original rowId if it exists
+        if 'rowId' not in criteria:
+            criteria['rowId'] = self.row_id
+            self.row_id += 1
+
+        # Build the query once so every retry sends the same search
+        query = self._build_search_query(criteria, append_query)
+        criteria['search_query'] = query
+        if not query:
+            return self._build_error_response(criteria, ERROR_MESSAGES['NO_SEARCH_VALUES'], isRefining)
+
         for attempt in range(self._max_retries):
             try:
-                # Don't modify the original rowId if it exists
-                if 'rowId' not in criteria:
-                    criteria['rowId'] = self.row_id
-                    self.row_id += 1
-
                 access_token = self.token_manager.get_shared_token()
                 headers = {
                     **DEFAULT_HEADERS,
                     'Authorization': f'Bearer {access_token}'
                 }
-
-                query = self._build_search_query(criteria, append_query)
-                criteria['search_query'] = query
-                if not query:
-                    return self._build_error_response(criteria, ERROR_MESSAGES['NO_RESULTS'], isRefining)
 
                 logging.info(f"[{self._correlation_id}] Query: {query}")
 
@@ -163,78 +164,54 @@ class OCLCService:
                 return self._build_error_response(criteria, str(e), isRefining)
 
     def _build_search_query(self, criteria: Dict[str, Any], append_query: str) -> str:
-        """Build OCLC search query from criteria with embedded operators"""
+        """Build an OCLC query, or return '' if there is nothing safe to search for"""
         # Fields that cannot be the first index in an OCLC query (extract base field name)
         restricted_first_fields = {'dd', 'yr', 'li', 'ln', 'll', 'mt', 'cs', 'x0', 'x4', 'l8', 'zu', 'sh', 'sg', 'pc', 'lv'}
+        custom_query = (append_query or '').strip()
 
-        # If append_query is provided, prioritize it over criteria
-        if append_query and append_query.strip():
-            if self._contains_placeholders(append_query):
-                # Template-based query with placeholders like ti:{} & pn:USA
-                processed_query = self._build_append_query(criteria, append_query)
-                if processed_query and processed_query.strip():
-                    # Check if the processed query already has field/value pairs (supports ':' and '=' operators)
-                    has_field_pairs = re.search(r"[A-Za-z][A-Za-z0-9]*\s*[:=]", processed_query) is not None
-                    if has_field_pairs and not processed_query.strip().startswith(('AND ', 'OR ', 'NOT ')):
-                        # It's a complete query, use as-is
-                        query = processed_query
-                    else:
-                        # It might be just a fragment, use criteria as base
-                        base_query = self._build_query_from_criteria(criteria, restricted_first_fields)
-                        query = f"{base_query} AND {processed_query}" if base_query != 'kw:book' else processed_query
-                else:
-                    query = self._build_query_from_criteria(criteria, restricted_first_fields)
-            else:
-                # Direct field:value pairs like ti:Some title & pn:USA, extract fields and build query from them only
-                append_fields = self._extract_fields_from_query(append_query)
-                if append_fields:
-                    query_parts = []
-                    for field, operator, value in append_fields:
-                        if value and str(value).strip():
-                            clean_value = str(value).strip().replace('"', '\"')
-                            query_part = f'{field}{operator}{clean_value}'
+        # Treat "ti:Dune & pn:USA" as AND. URL parameters such as "&itemSubType=..." are unchanged.
+        custom_query = re.sub(r"\s*&\s+(?=[A-Za-z][A-Za-z0-9]*[:=])", " AND ", custom_query)
+        match = re.match(r"(AND|OR|NOT)\s+(.+)$", custom_query)
+        operator, fragment = match.groups() if match else ('', custom_query)
 
-                            if len(query_parts) == 0 and field in restricted_first_fields:
-                                query_parts.append('kw:book')
+        if self._contains_placeholders(fragment):
+            fragment = self._build_append_query(criteria, fragment)
+            if not fragment and not operator:
+                return ''
 
-                            query_parts.append(query_part)
-
-                    query = ' AND '.join(query_parts) if query_parts else 'kw:book'
-                else:
-                    # Fallback to criteria if no valid fields found in append_query
-                    query = self._build_query_from_criteria(criteria, restricted_first_fields)
-        else:
-            # No append_query provided, use criteria only
+        has_field_pairs = re.search(r"[A-Za-z][A-Za-z0-9]*\s*[:=]", fragment) is not None
+        if operator or not has_field_pairs:
+            # Use the row's values, adding the custom query when it is a fragment like "AND la:eng"
             query = self._build_query_from_criteria(criteria, restricted_first_fields)
+            if query and operator and has_field_pairs:
+                query = f'{query} {operator} {fragment}'
+        else:
+            # It's a complete query: keep the user's operators, parentheses and quotation marks
+            query = fragment
+            first_field = re.match(r"([A-Za-z][A-Za-z0-9]*)\s*[:=]", query)
+            # With OR, adding a term at the start would change what the query means
+            if first_field and first_field.group(1) in restricted_first_fields and not re.search(r"\sOR\s", query):
+                query = f'kw:book AND {query}'
 
-        query = self._encode_ampersands_in_field_values(query)
-        return query
+        return self._encode_ampersands_in_field_values(query)
 
-    def _extract_fields_from_query(self, query: str) -> List[tuple[str, str, str]]:
-        """Extract field/value pairs (with operator) from a query string like 'ti:Book Title & pn=USA' or 'ti:Book Title AND au:Author'"""
-        fields: List[tuple[str, str, str]] = []
-        if not query or not query.strip():
-            return fields
+    @staticmethod
+    def _parse_criteria_key(key: str) -> tuple[str, str]:
+        """Split keys like 'AND au:' into an operator and field; plain keys use AND"""
+        match = re.match(r"^(?:(AND|OR|NOT)\s+)?(.+?):?$", key.strip())
+        return (match.group(1) or 'AND', match.group(2).strip()) if match else ('AND', key)
 
-        # Split by logical separators, but only treat '&' as a separator when followed by a field name and operator
-        parts = re.split(r"\s*(?:AND\s+|OR\s+|NOT\s+|&\s+(?=[A-Za-z][A-Za-z0-9]*[:=]))", query.strip())
+    @staticmethod
+    def _clean_search_value(value: Any) -> str:
+        """Clean a row value and encode characters that would change the request URL"""
+        if value is None:
+            return ''
+        return str(value).strip().replace('#', '%23').replace('+', '%2B')
 
-        for part in parts:
-            part = part.strip()
-            if not part:
-                continue
-
-            # Check if this part contains a field operator value pattern (':' or '=')
-            match = re.match(r"^([A-Za-z][A-Za-z0-9]*)(:|=)\s*(.+)$", part)
-            if match:
-                field = match.group(1).strip()
-                operator = match.group(2)
-                value = match.group(3).strip()
-                # Remove quotes if present
-                value = value.strip('"\'')
-                fields.append((field, operator, value))
-
-        return fields
+    @staticmethod
+    def _is_search_field(key: str) -> bool:
+        # search_query is added to results, so it can come back when a row is searched again
+        return key not in ('rowId', 'search_query') and not key.startswith('!')
 
     def _extract_url_params_from_append_query(self, query: str) -> Dict[str, str]:
         """Extract URL params like '&itemSubType=book-printbook&inCatalogLanguage=eng'."""
@@ -269,57 +246,69 @@ class OCLCService:
         return pattern.sub(repl, query)
 
     def _build_query_from_criteria(self, criteria: Dict[str, Any], restricted_first_fields: set) -> str:
-        """Build query from criteria fields only"""
-        query_parts = []
+        """Build query from criteria fields only, or return '' if they are all blank"""
+        query = ''
 
-        for field, value in criteria.items():
-            if field == 'rowId' or field.startswith('!'):
+        for key, value in criteria.items():
+            if not self._is_search_field(key):
                 continue
-            if value and str(value).strip():
-                clean_value = str(value).strip().replace('"', '\"')
-                query_part = f'{field}:{clean_value}'
+            clean_value = self._clean_search_value(value)
+            if not clean_value:
+                continue
 
-                # Check if the base field name is restricted for first position
-                if len(query_parts) == 0 and field in restricted_first_fields:
-                    # If this is the first field and it's restricted, add a default allowed field first
-                    query_parts.append('kw:book')
+            operator, field = self._parse_criteria_key(key)
+            term = f'{field}:{clean_value}'
+            if query:
+                query = f'{query} {operator} {term}'
+            elif operator == 'NOT':
+                # A query can't start by excluding something
+                return ''
+            elif field in restricted_first_fields:
+                query = f'kw:book AND {term}'
+            else:
+                query = term
 
-                query_parts.append(query_part)
-
-        return ' AND '.join(query_parts) if query_parts else 'kw:book'
+        return query
 
     def _build_append_query(self, criteria: Dict[str, Any], append_query: str) -> str:
-        """Build OCLC append query from criteria with embedded operators"""
-        # Replace placeholders like ti:{} or au:{} with values from criteria; if missing, use ""
+        """Fill placeholders like ti:{} and remove blank ones.
+
+        Returns '' if every placeholder is blank. Otherwise, a query such as
+        "ti:{} AND la:eng" would return the same unrelated record for each blank row.
+        """
         pattern = re.compile(r"(\b[A-Za-z][A-Za-z0-9]*)(:|=)\s*\{\}")
+        blank = '\0'
 
-        # Build a lookup of base_field -> value from criteria, stripping operators and colons
-        field_to_value: Dict[str, Any] = {}
-        for key, value in criteria.items():
-            if key == 'rowId' or key.startswith('!'):
-                continue
-            base = key
-            if key.startswith(('AND ', 'OR ', 'NOT ')):
-                parts = key.split(' ', 1)
-                if len(parts) > 1:
-                    base = parts[1]
-            base = base.rstrip(':')
-            field_to_value[base] = value
+        field_to_value = {
+            self._parse_criteria_key(key)[1]: self._clean_search_value(value).replace('"', '')
+            for key, value in criteria.items()
+            if self._is_search_field(key)
+        }
 
-        def repl(match: re.Match) -> str:
-            field_name = match.group(1)  # e.g., 'ti'
-            operator = match.group(2)    # ':' or '='
-            field_token = f"{field_name}{operator}"
-            base_field = field_name
-            raw_value = field_to_value.get(base_field, None)
-            # If no value provided, return only the field token (e.g., 'ti:')
-            if raw_value is None or str(raw_value).strip() == "":
-                return f"{field_token}"
-            # Clean value and do not add surrounding quotation marks
-            clean = str(raw_value).strip().replace('"', '')
-            return f"{field_token}{clean}"
+        fields = [match.group(1) for match in pattern.finditer(append_query)]
+        if fields and not any(field_to_value.get(field) for field in fields):
+            return ''
 
-        return pattern.sub(repl, append_query)
+        # Remove blank terms before adding values, so text in a value is never treated as an operator
+        template = pattern.sub(
+            lambda match: match.group(0) if field_to_value.get(match.group(1)) else blank, append_query
+        )
+        previous = None
+        while previous != template:
+            previous = template
+            template = re.sub(rf"\(\s*{blank}\s*\)", blank, template)
+            template = re.sub(rf"\s+(?:(?:AND|OR)\s+)?NOT\s+{blank}", "", template)
+            template = re.sub(rf"\s+(?:AND|OR)\s+{blank}", "", template)
+            template = re.sub(rf"{blank}\s+(?:AND|OR)\s+", "", template)
+
+        template = template.strip()
+        if blank in template or re.match(r"\(*\s*NOT\s", template):
+            # What's left can't be searched safely
+            return ''
+
+        return pattern.sub(
+            lambda match: f"{match.group(1)}{match.group(2)}{field_to_value[match.group(1)]}", template
+        )
 
     def _parse_search_response(self, response_data: Dict[str, Any], original_criteria: Dict[str, Any], isRefining: bool) -> Dict[str, Any]:
         """Parse OCLC API response and extract only the requested fields, maintaining order"""

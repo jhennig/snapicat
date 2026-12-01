@@ -38,5 +38,6 @@ ERROR_MESSAGES = {
     'API_ERROR': 'OCLC API request failed',
     'VALIDATION_ERROR': 'Invalid request data',
     'NO_RESULTS': 'No records found for the provided criteria',
+    'NO_SEARCH_VALUES': 'Not searched: this row has no usable search values',
     'RATE_LIMIT_EXCEEDED': f'Rate limit exceeded for today - {datetime.today().isoformat()}',
 }
