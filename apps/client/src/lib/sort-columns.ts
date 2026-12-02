@@ -2,12 +2,16 @@ export const getDisplayColumnKeys = (
 	data: Record<string, unknown>[],
 	columnOrder: string[],
 ): string[] => {
-	if (data.length === 0) return []
+	if (data.length === 0) {
+		return []
+	}
 
 	const existingColumns = new Set<string>()
 	for (const row of data) {
 		for (const k of Object.keys(row)) {
-			if (k !== 'rowId' && k !== 'id') existingColumns.add(k)
+			if (k !== 'rowId' && k !== 'id') {
+				existingColumns.add(k)
+			}
 		}
 	}
 
@@ -15,7 +19,9 @@ export const getDisplayColumnKeys = (
 	if (columnOrder.length > 0) {
 		baseKeys = columnOrder.filter((col) => existingColumns.has(col))
 		for (const col of existingColumns) {
-			if (!baseKeys.includes(col)) baseKeys.push(col)
+			if (!baseKeys.includes(col)) {
+				baseKeys.push(col)
+			}
 		}
 	} else {
 		baseKeys = Array.from(existingColumns)
