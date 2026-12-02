@@ -10,11 +10,12 @@ import pytest
 from cryptography.hazmat.primitives.asymmetric import rsa
 
 from src.generate_xml import handler as export_handler
+from src.preview_query import handler as preview_handler
 from src.search_books import handler as search_handler
 from src.shared import auth_token_validation as auth
 
 KEY = rsa.generate_private_key(public_exponent=65537, key_size=2048)
-HANDLERS = [search_handler, export_handler]
+HANDLERS = [search_handler, export_handler, preview_handler]
 
 
 @pytest.fixture(autouse=True)
@@ -31,7 +32,8 @@ def call(handler, monkeypatch, signing_key=KEY, **changes):
     def fail(*args, **kwargs):
         pytest.fail("OCLC should not be used")
 
-    monkeypatch.setattr(handler, "OCLCTokenManager", fail)
+    if hasattr(handler, "OCLCTokenManager"):
+        monkeypatch.setattr(handler, "OCLCTokenManager", fail)
     now = int(time.time())
     claims = {
         "aud": "api",
@@ -89,3 +91,28 @@ def test_rejects_token_signed_with_another_key(handler, monkeypatch):
 def test_rejects_missing_token(handler):
     request = func.HttpRequest("POST", "/", headers={}, body=b"{}")
     assert asyncio.run(handler.main(request)).status_code == 401
+
+
+def test_preview_endpoint_returns_the_search_query(monkeypatch):
+    monkeypatch.setenv("OCLC_WSKEY", "fake-key")
+    monkeypatch.setenv("OCLC_SECRET", "fake-secret")
+    now = int(time.time())
+    token = jwt.encode(
+        {
+            "aud": "api",
+            "iss": "https://login.microsoftonline.com/tenant/v2.0",
+            "nbf": now - 10,
+            "exp": now + 60,
+            "roles": ["BPLOCLC.User"],
+        },
+        KEY,
+        algorithm="RS256",
+    )
+    body = {"appendSearchQuery": "ti:{}", "row": {"ti": "Dune: a novel"}}
+    request = func.HttpRequest(
+        "POST", "/", headers={"Authorization": f"Bearer {token}"}, body=json.dumps(body).encode()
+    )
+    response = asyncio.run(preview_handler.main(request))
+
+    assert response.status_code == 200
+    assert json.loads(response.get_body()) == {"success": True, "query": "ti:Dune a novel", "error": ""}

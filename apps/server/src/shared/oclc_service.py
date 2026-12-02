@@ -20,6 +20,17 @@ from .constants import (
 MARCXML_NAMESPACE = 'http://www.loc.gov/MARC21/slim'
 ET.register_namespace('', MARCXML_NAMESPACE)
 
+class QueryError(ValueError):
+    """A custom query that can't be searched. The message is shown to staff."""
+
+
+# Characters that OCLC may read as search syntax or wildcards. '#', '+' and '&' are
+# kept as text and encoded instead, so titles like "C++" and "Tom & Jerry" keep them.
+SEARCH_SYNTAX_CHARACTERS = re.compile(r'["()\[\]{}:=*?!\\^~]')
+OPERATOR_WORDS = re.compile(r"\b(?:AND|OR|NOT)\b", re.IGNORECASE)
+PLACEHOLDER = re.compile(r'(\b[A-Za-z][A-Za-z0-9]*)(:|=)\s*("?)\{([^{}]*)\}\3')
+
+
 class OCLCService:
     """Service for interacting with OCLC API"""
     def __init__(self, token_manager: OCLCTokenManager):
@@ -86,7 +97,11 @@ class OCLCService:
             self.row_id += 1
 
         # Build the query once so every retry sends the same search
-        query = self._build_search_query(criteria, append_query)
+        try:
+            query = self._build_search_query(criteria, append_query)
+        except QueryError as e:
+            criteria['search_query'] = ''
+            return self._build_error_response(criteria, str(e), isRefining)
         criteria['search_query'] = query
         if not query:
             return self._build_error_response(criteria, ERROR_MESSAGES['NO_SEARCH_VALUES'], isRefining)
@@ -101,7 +116,8 @@ class OCLCService:
 
                 logging.info(f"[{self._correlation_id}] Query: {query}")
 
-                url = f'{OCLC_API_BASE_URL}/search/brief-bibs?q={query}&orderBy={sorting_order}'
+                # A raw '#' would end the URL, so encode any that staff typed in a custom query
+                url = f"{OCLC_API_BASE_URL}/search/brief-bibs?q={query.replace('#', '%23')}&orderBy={sorting_order}"
 
 
                 session = Session()
@@ -168,15 +184,21 @@ class OCLCService:
                 return self._build_error_response(criteria, str(e), isRefining)
 
     def _build_search_query(self, criteria: Dict[str, Any], append_query: str) -> str:
-        """Build an OCLC query, or return '' if there is nothing safe to search for"""
+        """Build an OCLC query, or return '' if there is nothing safe to search for.
+
+        Spreadsheet values are always cleaned the same way, so they're searched as text.
+        Custom queries typed by staff are kept as typed, apart from removing blank placeholders.
+        Raises QueryError if the custom query can't be used.
+        """
         # Fields that cannot be the first index in an OCLC query (extract base field name)
         restricted_first_fields = {'dd', 'yr', 'li', 'ln', 'll', 'mt', 'cs', 'x0', 'x4', 'l8', 'zu', 'sh', 'sg', 'pc', 'lv'}
         custom_query = (append_query or '').strip()
+        self._check_balanced(custom_query)
 
         # Treat "ti:Dune & pn:USA" as AND. URL parameters such as "&itemSubType=..." are unchanged.
         custom_query = re.sub(r"\s*&\s+(?=[A-Za-z][A-Za-z0-9]*[:=])", " AND ", custom_query)
-        match = re.match(r"(AND|OR|NOT)\s+(.+)$", custom_query)
-        operator, fragment = match.groups() if match else ('', custom_query)
+        match = re.match(r"(AND|OR|NOT)\s+(.+)$", custom_query, re.IGNORECASE)
+        operator, fragment = (match.group(1).upper(), match.group(2)) if match else ('', custom_query)
 
         if self._contains_placeholders(fragment):
             fragment = self._build_append_query(criteria, fragment)
@@ -192,12 +214,30 @@ class OCLCService:
         else:
             # It's a complete query: keep the user's operators, parentheses and quotation marks
             query = fragment
-            first_field = re.match(r"([A-Za-z][A-Za-z0-9]*)\s*[:=]", query)
+            first_field = re.match(r"\(*\s*([A-Za-z][A-Za-z0-9]*)\s*[:=]", query)
+            unquoted = re.sub(r'"[^"]*"', '', query)
             # With OR, adding a term at the start would change what the query means
-            if first_field and first_field.group(1) in restricted_first_fields and not re.search(r"\sOR\s", query):
+            if (
+                first_field
+                and first_field.group(1) in restricted_first_fields
+                and not re.search(r"\sOR\s", unquoted, re.IGNORECASE)
+            ):
                 query = f'kw:book AND {query}'
 
         return self._encode_ampersands_in_field_values(query)
+
+    @staticmethod
+    def _check_balanced(query: str) -> None:
+        """Raise QueryError if quotation marks or parentheses are unmatched"""
+        if query.count('"') % 2:
+            raise QueryError('Check the custom query: it has an unmatched quotation mark')
+        depth = 0
+        for character in re.sub(r'"[^"]*"', '', query):
+            depth += {'(': 1, ')': -1}.get(character, 0)
+            if depth < 0:
+                break
+        if depth:
+            raise QueryError('Check the custom query: it has an unmatched parenthesis')
 
     @staticmethod
     def _parse_criteria_key(key: str) -> tuple[str, str]:
@@ -207,10 +247,16 @@ class OCLCService:
 
     @staticmethod
     def _clean_search_value(value: Any) -> str:
-        """Clean a row value and encode characters that would change the request URL"""
+        """Turn a spreadsheet value into plain search words.
+
+        Quotation marks, brackets, colons, some wildcards and the words AND, OR and NOT
+        would otherwise be read as search syntax. Other text is kept.
+        """
         if value is None:
             return ''
-        return str(value).strip().replace('#', '%23').replace('+', '%2B')
+        text = SEARCH_SYNTAX_CHARACTERS.sub(' ', str(value))
+        text = OPERATOR_WORDS.sub(' ', text)
+        return ' '.join(text.split()).replace('#', '%23').replace('+', '%2B')
 
     @staticmethod
     def _is_search_field(key: str) -> bool:
@@ -230,7 +276,7 @@ class OCLCService:
         """Check if query contains template placeholders like ti:{}"""
         if not query:
             return False
-        return '{}' in query
+        return re.search(r"\{[^{}]*\}", query) is not None
 
     def _encode_ampersands_in_field_values(self, query: str) -> str:
         if not query or not query.strip():
@@ -275,44 +321,59 @@ class OCLCService:
         return query
 
     def _build_append_query(self, criteria: Dict[str, Any], append_query: str) -> str:
-        """Fill placeholders like ti:{} and remove blank ones.
+        """Fill placeholders like ti:{}, ti:"{}" or ti:{Title Column}, and remove blank ones.
 
         Returns '' if every placeholder is blank. Otherwise, a query such as
         "ti:{} AND la:eng" would return the same unrelated record for each blank row.
         """
-        pattern = re.compile(r"(\b[A-Za-z][A-Za-z0-9]*)(:|=)\s*\{\}")
-        blank = '\0'
+        values = {}
+        for key, value in criteria.items():
+            if self._is_search_field(key):
+                values[key] = self._clean_search_value(value)
+                values.setdefault(self._parse_criteria_key(key)[1], values[key])
 
-        field_to_value = {
-            self._parse_criteria_key(key)[1]: self._clean_search_value(value).replace('"', '')
-            for key, value in criteria.items()
-            if self._is_search_field(key)
-        }
+        placeholders = list(PLACEHOLDER.finditer(append_query))
+        if not placeholders or re.search(r"\{[^{}]*\}", PLACEHOLDER.sub('', append_query)):
+            raise QueryError('Check the custom query: put each {} placeholder directly after a field, such as ti:{}')
 
-        fields = [match.group(1) for match in pattern.finditer(append_query)]
-        if fields and not any(field_to_value.get(field) for field in fields):
+        def column(match: re.Match) -> str:
+            return match.group(4).strip() or match.group(1)
+
+        unknown = sorted({column(m) for m in placeholders if m.group(4).strip() and column(m) not in values})
+        if unknown:
+            raise QueryError(f"Check the custom query: these placeholder columns aren't in the data: {', '.join(unknown)}")
+        if not any(values.get(column(m)) for m in placeholders):
             return ''
 
-        # Remove blank terms before adding values, so text in a value is never treated as an operator
-        template = pattern.sub(
-            lambda match: match.group(0) if field_to_value.get(match.group(1)) else blank, append_query
-        )
+        # Remove blank terms before adding values, so text in a value is never treated as syntax
+        blank = '\0'
+        template = PLACEHOLDER.sub(lambda m: m.group(0) if values.get(column(m)) else blank, append_query)
         previous = None
         while previous != template:
             previous = template
             template = re.sub(rf"\(\s*{blank}\s*\)", blank, template)
-            template = re.sub(rf"\s+(?:(?:AND|OR)\s+)?NOT\s+{blank}", "", template)
-            template = re.sub(rf"\s+(?:AND|OR)\s+{blank}", "", template)
-            template = re.sub(rf"{blank}\s+(?:AND|OR)\s+", "", template)
+            template = re.sub(rf"\s+(?:(?:AND|OR)\s+)?NOT\s+{blank}", "", template, flags=re.IGNORECASE)
+            template = re.sub(rf"\s+(?:AND|OR)\s+{blank}", "", template, flags=re.IGNORECASE)
+            template = re.sub(rf"{blank}\s+(?:AND|OR)\s+", "", template, flags=re.IGNORECASE)
 
         template = template.strip()
-        if blank in template or re.match(r"\(*\s*NOT\s", template):
+        if blank in template or re.match(r"\(*\s*NOT\s", template, re.IGNORECASE):
             # What's left can't be searched safely
             return ''
 
-        return pattern.sub(
-            lambda match: f"{match.group(1)}{match.group(2)}{field_to_value[match.group(1)]}", template
+        return PLACEHOLDER.sub(
+            lambda m: f"{m.group(1)}{m.group(2)}{m.group(3)}{values[column(m)]}{m.group(3)}", template
         )
+
+    def preview_query(self, criteria: Dict[str, Any], append_query: str) -> Dict[str, str]:
+        """Return the query a search would send for one row, without contacting OCLC"""
+        try:
+            query = self._build_search_query(dict(criteria), append_query)
+        except QueryError as e:
+            return {"query": "", "error": str(e)}
+        if not query:
+            return {"query": "", "error": ERROR_MESSAGES['NO_SEARCH_VALUES']}
+        return {"query": query, "error": ""}
 
     def _parse_search_response(self, response_data: Dict[str, Any], original_criteria: Dict[str, Any], isRefining: bool) -> Dict[str, Any]:
         """Parse OCLC API response and extract only the requested fields, maintaining order"""

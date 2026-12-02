@@ -33,6 +33,17 @@ async def search_books(req: func.HttpRequest) -> func.HttpResponse:
         return _error_response("An internal server error occurred.", detail=str(e))
 
 
+@app.function_name(name="preview_query")
+@app.route(route="preview_query", methods=["POST"])
+async def preview_query(req: func.HttpRequest) -> func.HttpResponse:
+    try:
+        from src.preview_query.handler import main
+        return await main(req)
+    except Exception as e:
+        logger.exception("preview_query function failed")
+        return _error_response("An internal server error occurred.", detail=str(e))
+
+
 @app.function_name(name="generate_xml")
 @app.route(route="generate_xml", methods=["POST"])
 async def generate_xml(req: func.HttpRequest) -> func.HttpResponse:

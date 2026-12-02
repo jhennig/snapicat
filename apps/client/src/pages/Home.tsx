@@ -22,6 +22,7 @@ import {
 	ADV_QUERY_BATCH_RETRY_DELAY_MS,
 	ADV_QUERY_INTER_BATCH_DELAY_MS,
 } from '@/lib/search-config'
+import { toSearchCriteria } from '@/lib/search-criteria'
 import {
 	clearLastPageOnHome,
 	getLastPageOnHome,
@@ -29,6 +30,7 @@ import {
 	saveLastPageOnHome,
 } from '@/lib/session-storage'
 import { getDisplayColumnKeys, sortColumns } from '@/lib/sort-columns'
+import { useQueryPreview } from '@/lib/use-query-preview'
 import type { RowSelectionState } from '@tanstack/react-table'
 import { CheckCircle, Clock, RefreshCw, Search } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
@@ -786,21 +788,7 @@ const Home = () => {
 				shouldCancelRef: cancelRef,
 				books: selectedRows.map((row) => ({
 					rowId: row.rowId,
-					...Object.fromEntries(
-						Object.keys(row)
-							.filter(
-								(col) =>
-									col &&
-									col !== 'select' &&
-									col !== 'id' &&
-									col !== 'rowId' &&
-									col !== 'error' &&
-									col !== 'oclc_number' &&
-									!col.endsWith('_new') &&
-									!col.startsWith('!'),
-							)
-							.map((col) => [col, row[col]]),
-					),
+					...toSearchCriteria(row),
 				})),
 				isRefining: true,
 			}
@@ -910,69 +898,13 @@ const Home = () => {
 		}
 	}
 
-	const generateProcessedQuery = (searchQuery: string) => {
-		if (firstSelectedRow === null) {
-			return searchQuery
-		}
-
-		const selectedRow = uploadedData[firstSelectedRow]
-		if (!selectedRow) {
-			return searchQuery
-		}
-
-		let processedQuery = searchQuery
-
-		// ti:{} or ti={} format - replace {} with value from the column
-		if (searchQuery.includes('{}')) {
-			// Look for patterns like "ti:{}" or "pn={}" etc. (supports ':' and '=' operators)
-			const emptyPlaceholderRegex = /(\w+)\s*([:=])\s*\{\s*\}/g
-
-			// Replace empty placeholders like "ti:{}" with "ti:value" while preserving operator
-			processedQuery = processedQuery.replace(emptyPlaceholderRegex, (_, columnName, operator) => {
-				const columnValue = selectedRow?.[columnName] ?? ''
-				const replacement = columnValue ? String(columnValue).trim() : ''
-				return `${columnName}${operator}${replacement}`
-			})
-
-			const namedPlaceholderRegex = /(\w+)\s*([:=])\s*\{([^}]+)\}/g
-			processedQuery = processedQuery.replace(
-				namedPlaceholderRegex,
-				(_, prefix, operator, columnName) => {
-					const columnValue = selectedRow?.[columnName] ?? ''
-					const replacement = columnValue ? String(columnValue).trim() : ''
-					return `${prefix}${operator}${replacement}`
-				},
-			)
-		}
-
-		if (globalFilter && !processedQuery.includes(globalFilter)) {
-			processedQuery += ` ${globalFilter}`
-		}
-
-		return processedQuery.trim()
-	}
-
-	const generateOclcQuery = () => {
-		if (firstSelectedRow === null) {
-			return null
-		}
-
-		const selectedRow = uploadedData[firstSelectedRow]
-		if (!selectedRow) {
-			return null
-		}
-
-		if (unifiedSearch) {
-			const processedQuery = generateProcessedQuery(unifiedSearch)
-			if (processedQuery) {
-				return `https://metadata.api.oclc.org/worldcat/search/brief-bibs?q=${processedQuery}`
-			}
-		}
-
-		return null
-	}
-
-	const queryString = generateOclcQuery()
+	const preview = useQueryPreview(
+		firstSelectedRow === null ? undefined : uploadedData[firstSelectedRow],
+		unifiedSearch,
+	)
+	const queryString = preview.query
+		? `https://metadata.api.oclc.org/worldcat/search/brief-bibs?q=${preview.query}&orderBy=${orderby}`
+		: ''
 
 	const selectedRowCount = Object.values(rowSelection).filter((bool) => bool === true).length
 
@@ -1163,8 +1095,9 @@ const Home = () => {
 							</CardHeader>
 							<CardContent className='flex flex-col h-full gap-4'>
 								<div className='text-xs text-muted-foreground mb-2'>
-									Use ti:{'{}'} to insert title value, yr:{'{}'} for year, etc. (see API call
-									preview below)
+									Use ti:{'{}'} to insert the row's ti value, or ti:{'{Column name}'} to use another
+									column. Blank values are left out. The preview below shows the first selected
+									row's search.
 								</div>
 								<div className='gap-4 flex flex-col lg:flex-row justify-between'>
 									<Input
@@ -1189,8 +1122,11 @@ const Home = () => {
 									<ScrollArea className='h-10 w-full rounded-md'>
 										<div className='text-sm text-muted-foreground'>
 											<span className='whitespace-pre-wrap break-words'>
-												{queryString ||
-													'https://metadata.api.oclc.org/worldcat/search/brief-bibs?q='}
+												{preview.loading
+													? 'Loading preview...'
+													: preview.error
+														? `Preview for the first selected row: ${preview.error}`
+														: queryString}
 											</span>
 										</div>
 									</ScrollArea>
