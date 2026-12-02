@@ -15,17 +15,37 @@ The examples assume RHEL or Rocky Linux, Apache (`httpd`), Shibboleth and the ad
 
 ## 1. Before you start
 
-Confirm these with the server administrator:
+### What we know
 
-| Question | Why it matters |
+| Question | Answer |
 |---|---|
-| Which single sign-on does Apache use: Shibboleth, CAS, OpenID Connect or something else? | Changes the `AuthType` lines in step 5 |
-| Which value identifies the user, such as `jsmith` or `jsmith@example.edu`? | `ALLOWED_USERS` must use the same form |
-| Does sign-in provide groups, and in which attribute? | Lets you allow a group instead of listing usernames |
-| Are `mod_proxy`, `mod_proxy_http` and `mod_headers` enabled? Is Apache 2.4.10 or later? | Needed to forward requests and pass the username |
-| Is Python 3.12 available? | The server needs exactly Python 3.12 |
-| Is Node.js 20 or later available, or will you build the pages on another computer? | Needed to build the client pages |
-| Do you have the OCLC WSKey and secret? | Needed for real searches. Without them, you can only use demo mode |
+| Sign-in | Campus Shibboleth. The CSU textbook adoptions tool may use LDAP with Active Directory instead. **Either works:** snAPIcat only needs Apache to set `REMOTE_USER` |
+| Username Apache passes | `jsmith` |
+| Groups | None known, so list usernames in `ALLOWED_USERS` |
+| Python 3.12 and a background service | Unknown. Check with the commands below |
+
+### Check the server
+
+These commands only read information. Run them on the server, or ask the server administrator to:
+
+```sh
+# Which sign-in the textbook tool uses (look for AuthType, AuthLDAP, Shib and Require lines)
+grep -rniE 'AuthType|AuthBasicProvider|AuthLDAP|Shib|Require' /etc/httpd/conf.d/
+
+# Apache modules snAPIcat needs: proxy_module, proxy_http_module, headers_module
+httpd -M 2>/dev/null | grep -E 'proxy_module|proxy_http|headers|ldap|shib'
+
+# Python 3.12, and the operating system version
+python3.12 --version
+cat /etc/os-release
+
+# Whether SELinux is on
+getenforce
+```
+
+If `python3.12` isn't installed, the server administrator may be able to install it from the operating system's packages (for example, `dnf install python3.12` on recent RHEL or Rocky Linux 9). **Confirm with the server administrator.**
+
+You also need the OCLC WSKey and secret for real searches. Without them, you can only use demo mode.
 
 ---
 
@@ -137,11 +157,24 @@ Create `/etc/httpd/conf.d/snapicat.conf`, and make it readable only by root beca
 RedirectMatch 301 ^/snapicat$ /snapicat/
 
 <Location "/snapicat/">
-    # Campus sign-in. Confirm with the server administrator:
-    # use the same lines as the textbook adoptions tool.
+    # Campus sign-in: copy the sign-in lines from the textbook adoptions tool's Apache
+    # settings. Use one of the two options below, not both.
+
+    # Option A: Shibboleth
     AuthType shibboleth
     ShibRequestSetting requireSession 1
     Require valid-user
+
+    # Option B: LDAP with Active Directory. Confirm every value with the server administrator.
+    # AuthType Basic
+    # AuthName "snAPIcat: sign in with your campus account"
+    # AuthBasicProvider ldap
+    # AuthLDAPURL "ldaps://AD-SERVER/DC=example,DC=edu?sAMAccountName?sub?(objectClass=user)"
+    # AuthLDAPBindDN "CN=SERVICE-ACCOUNT,OU=Service Accounts,DC=example,DC=edu"
+    # AuthLDAPBindPassword "SERVICE-ACCOUNT-PASSWORD"
+    # Require valid-user
+    # The browser sends the password with every request. Don't pass it on to snAPIcat.
+    # RequestHeader unset Authorization
 
     # Pass the signed-in user to snAPIcat. "set" replaces anything the browser sent.
     RequestHeader set X-Remote-User "expr=%{REMOTE_USER}"
@@ -154,6 +187,14 @@ RedirectMatch 301 ^/snapicat$ /snapicat/
     ProxyPassReverse "http://127.0.0.1:8080/"
 </Location>
 ```
+
+**With LDAP (option B):**
+- The browser shows its own sign-in box, and Apache checks the password with Active Directory over HTTPS.
+- **Keep the `RequestHeader unset Authorization` line.** The browser sends the password with every request, and without that line Apache would pass it on to snAPIcat.
+- **Only use this over HTTPS,** because the browser sends the password with every request.
+- `REMOTE_USER` is the username as the person typed it, such as `jsmith` or `JSmith`. snAPIcat ignores capitalization when it checks `ALLOWED_USERS`.
+- There's no real "log out" with this kind of sign-in, so leave `VITE_LOGOUT_URL` empty. People are signed out when they close the browser.
+- To limit access to an Active Directory group instead of listing usernames, replace `Require valid-user` with `Require ldap-group CN=GROUP,OU=Groups,DC=example,DC=edu`, then set `ALLOWED_USERS=*`. Apache then only lets group members through.
 
 If SELinux is on, Apache may need permission to connect to the app. Confirm with the server administrator:
 
