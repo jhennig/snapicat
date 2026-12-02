@@ -5,10 +5,8 @@ import base64
 import json
 import xml.etree.ElementTree as ET
 
-import azure.functions as func
 import pytest
 import requests
-from fastapi import Request
 
 from src.generate_xml import handler
 
@@ -92,13 +90,8 @@ def test_binary_marc_keeps_original_bytes(service, monkeypatch, make_response):
 
 
 @pytest.fixture
-def stub_handler(monkeypatch, service):
-    async def allow(req):
-        return {"roles": ["BPLOCLC.User"]}
-
-    monkeypatch.setattr(handler, "validate_token", allow)
-    monkeypatch.setattr(handler, "get_token_manager", lambda: None)
-    monkeypatch.setattr(handler, "OCLCService", lambda token_manager: service)
+def stub_service(monkeypatch, service):
+    monkeypatch.setattr(handler, "get_oclc_service", lambda: service)
 
     def set_result(content, missing):
         async def generate(numbers, export_format):
@@ -112,37 +105,20 @@ def stub_handler(monkeypatch, service):
 BODY = {"books": ["111", "222"], "format": "marc"}
 
 
-def test_azure_handler_returns_exact_file_and_missing_numbers(stub_handler):
-    stub_handler(BINARY_RECORD, ["222"])
-    request = func.HttpRequest("POST", "/api/generate_xml", body=json.dumps(BODY).encode())
-    response = asyncio.run(handler.main(request))
-    data = json.loads(response.get_body())
+def test_handler_returns_exact_file_and_missing_numbers(stub_service):
+    stub_service(BINARY_RECORD, ["222"])
+    status, data = asyncio.run(handler.generate_xml(BODY))
 
-    assert response.status_code == 200
+    assert status == 200
     assert base64.b64decode(data["content_base64"]) == BINARY_RECORD
     assert data["missing"] == ["222"]
+    # The response must survive being sent as JSON
+    assert json.loads(json.dumps(data)) == data
 
 
-def test_handler_returns_error_when_every_record_is_missing(stub_handler):
-    stub_handler(b"", ["111", "222"])
-    request = func.HttpRequest("POST", "/api/generate_xml", body=json.dumps(BODY).encode())
-    response = asyncio.run(handler.main(request))
+def test_handler_returns_error_when_every_record_is_missing(stub_service):
+    stub_service(b"", ["111", "222"])
+    status, data = asyncio.run(handler.generate_xml(BODY))
 
-    assert response.status_code == 404
-    assert json.loads(response.get_body())["missing"] == ["111", "222"]
-
-
-def test_fastapi_wrapper_returns_exact_file(stub_handler):
-    from app import generate_xml
-
-    async def receive():
-        return {"type": "http.request", "body": json.dumps(BODY).encode(), "more_body": False}
-
-    stub_handler(BINARY_RECORD, ["222"])
-    request = Request({"type": "http", "method": "POST", "path": "/", "headers": []}, receive)
-    response = asyncio.run(generate_xml(request))
-    data = json.loads(response.body)
-
-    assert response.status_code == 200
-    assert base64.b64decode(data["content_base64"]) == BINARY_RECORD
-    assert data["missing"] == ["222"]
+    assert status == 404
+    assert data["missing"] == ["111", "222"]

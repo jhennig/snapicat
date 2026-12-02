@@ -1,1 +1,1 @@
-# Package root for Azure Function handlers and shared code.
+# snAPIcat server code: request handlers and shared OCLC, sign-in and demo code.
