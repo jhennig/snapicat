@@ -9,7 +9,7 @@ interface ProtectedRouteProps {
 }
 
 const ProtectedRoute: FC<ProtectedRouteProps> = ({ redirectTo = '/login' }) => {
-	const { isAuthenticated, isLoading } = useAuth()
+	const { isAuthenticated, isLoading, demo, localTesting, user } = useAuth()
 
 	if (isLoading) {
 		return (
@@ -28,6 +28,14 @@ const ProtectedRoute: FC<ProtectedRouteProps> = ({ redirectTo = '/login' }) => {
 
 	return (
 		<>
+			{(demo || localTesting) && (
+				<div role='status' className='bg-amber-100 text-amber-900 text-sm text-center px-4 py-2'>
+					{demo &&
+						"Demo mode: OCLC isn't contacted and every record is made up. Don't import these files. "}
+					{localTesting &&
+						`Local testing: sign-in is turned off, so everyone is signed in as ${user?.name}.`}
+				</div>
+			)}
 			<Navbar />
 			{/* 4rem is the height of the navbar, 6rem is the height of the footer in mobile view, 4.25rem is the height of the footer in desktop view */}
 			<main className='min-h-[calc(100dvh-6rem-4rem)] md:min-h-[calc(100dvh-4.25rem-4rem)]'>

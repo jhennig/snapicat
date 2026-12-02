@@ -1,7 +1,7 @@
-import { useAuth } from '@/context/authContext'
 import { useToast } from '@/hooks/use-toast'
 import axios from 'axios'
 import React from 'react'
+import { REQUEST_HEADERS } from './request-headers'
 
 export interface SearchRequest {
 	appendSearchQuery: string
@@ -25,9 +25,12 @@ export interface SearchResponse {
 	cancelled?: boolean
 }
 
+// The API is at "api/" next to the page, so the app works at any address,
+// such as https://server.example/snapicat/
 const createApiInstance = () => {
 	return axios.create({
-		baseURL: import.meta.env.VITE_API_BASE_URL,
+		baseURL: 'api',
+		headers: REQUEST_HEADERS,
 		timeout: 2700000, // 45 minutes (2700000ms) to handle long-running search operations
 	})
 }
@@ -41,7 +44,6 @@ const debounce = (func: Function, wait: number) => {
 }
 
 export const useApi = () => {
-	const { accessToken, logout, getValidAccessToken } = useAuth()
 	const { toast } = useToast()
 
 	const showErrorToast = React.useMemo(
@@ -59,18 +61,6 @@ export const useApi = () => {
 	const api = React.useMemo(() => {
 		const instance = createApiInstance()
 
-		instance.interceptors.request.use(
-			async (config) => {
-				// Ensure token validity for at least 10 minutes before making the request
-				const token = (await getValidAccessToken?.(10 * 60 * 1000)) || accessToken
-				if (token) {
-					config.headers.Authorization = `Bearer ${token}`
-				}
-				return config
-			},
-			(error) => Promise.reject(error),
-		)
-
 		instance.interceptors.response.use(
 			(response) => response,
 			async (error) => {
@@ -85,52 +75,33 @@ export const useApi = () => {
 				if (error.response) {
 					const { status, data } = error.response
 
-					// Handle MSAL-specific errors
-					if (data?.error === 'invalid_grant' || data?.error === 'interaction_required') {
-						if (data?.error_description?.includes('consent_required')) {
-							showErrorToast(
-								'Consent Required',
-								'Please provide consent to access the application. You will be logged out to re-authenticate.',
-							)
-							setTimeout(() => {
-								logout()
-							}, 3000)
-							return Promise.reject(error)
-						}
-
-						if (data?.error_description?.includes('AADSTS65001')) {
-							showErrorToast(
-								'Authentication Required',
-								'Your session has expired. You will be logged out to re-authenticate.',
-							)
-							setTimeout(() => {
-								logout()
-							}, 3000)
-							return Promise.reject(error)
-						}
-					}
-
 					switch (status) {
 						case 400:
 							showErrorToast('Error', data.error || 'Invalid request')
 							break
 						case 401:
 							showErrorToast(
-								'Session Expired',
-								'Your session has expired. You will be logged out to re-authenticate.',
+								'Signed Out',
+								'Your sign-in has expired. Reload the page to sign in again. Your data is saved in this browser.',
 							)
-							setTimeout(() => {
-								logout()
-							}, 3000)
 							break
 						case 403:
-							showErrorToast('Access Denied', 'You do not have permission to perform this action.')
+							showErrorToast(
+								'Access Denied',
+								data.error || 'You do not have permission to do this.',
+							)
 							break
 						case 404:
 							showErrorToast('Not Found', data.error || 'The requested resource was not found')
 							break
 						case 500:
-							showErrorToast('Server Error', 'Internal server error occurred.')
+							showErrorToast('Server Error', data.message || 'Internal server error occurred.')
+							break
+						case 503:
+							showErrorToast(
+								'Not Available',
+								data.message || data.error || 'The server is not set up yet.',
+							)
 							break
 						default:
 							showErrorToast('Error', 'Something went wrong!')
@@ -141,7 +112,7 @@ export const useApi = () => {
 		)
 
 		return instance
-	}, [accessToken, logout, showErrorToast, getValidAccessToken])
+	}, [showErrorToast])
 
 	return api
 }

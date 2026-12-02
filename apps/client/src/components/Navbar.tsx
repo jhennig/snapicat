@@ -2,6 +2,7 @@ import ThemeToggle from '@/components/ThemeToggle'
 import { Avatar, AvatarFallback } from '@/components/ui/avatar'
 import { Button } from '@/components/ui/button'
 import { Sheet, SheetContent, SheetTrigger } from '@/components/ui/sheet'
+import { APP_TITLE } from '@/config/app'
 import { useAuth } from '@/context/authContext'
 import {
 	DropdownMenu,
@@ -18,8 +19,7 @@ import { DropdownMenuItem } from './ui/dropdown-menu'
 const Navbar = () => {
 	const [isOpen, setIsOpen] = useState(false)
 	const location = useLocation()
-	const { user, logout } = useAuth()
-	const APP_TITLE = import.meta.env.VITE_APP_TITLE
+	const { user, logout, canLogOut } = useAuth()
 
 	const navigation = [
 		{ name: 'Query', href: '/' },
@@ -71,13 +71,16 @@ const Navbar = () => {
 								<DropdownMenuLabel>
 									<div className='flex flex-col'>
 										<span className='text-sm font-medium'>{user?.name || 'User'}</span>
-										<span className='text-xs text-muted-foreground'>{user?.email || ''}</span>
 									</div>
 								</DropdownMenuLabel>
-								<DropdownMenuSeparator />
-								<DropdownMenuItem onClick={logout} className='cursor-pointer'>
-									Log out
-								</DropdownMenuItem>
+								{canLogOut && (
+									<>
+										<DropdownMenuSeparator />
+										<DropdownMenuItem onClick={logout} className='cursor-pointer'>
+											Log out
+										</DropdownMenuItem>
+									</>
+								)}
 							</DropdownMenuContent>
 						</DropdownMenu>
 
@@ -99,7 +102,6 @@ const Navbar = () => {
 										</Avatar>
 										<div>
 											<p className='text-sm font-medium'>{user?.name || 'User'}</p>
-											<p className='text-xs text-muted-foreground'>{user?.email || ''}</p>
 										</div>
 									</div>
 									<div className='border-t pt-4'>
@@ -118,18 +120,20 @@ const Navbar = () => {
 											</Link>
 										))}
 									</div>
-									<div className='border-t pt-4'>
-										<Button
-											variant='outline'
-											className='w-full'
-											onClick={() => {
-												logout()
-												setIsOpen(false)
-											}}
-										>
-											Sign Out
-										</Button>
-									</div>
+									{canLogOut && (
+										<div className='border-t pt-4'>
+											<Button
+												variant='outline'
+												className='w-full'
+												onClick={() => {
+													logout()
+													setIsOpen(false)
+												}}
+											>
+												Sign Out
+											</Button>
+										</div>
+									)}
 								</div>
 							</SheetContent>
 						</Sheet>

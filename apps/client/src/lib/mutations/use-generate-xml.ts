@@ -12,16 +12,12 @@ interface GenerateXMLResponse {
 	missing: string[]
 }
 
-const API_CODE = import.meta.env.VITE_API_CODE
-
-const codeParam = API_CODE ? `?code=${API_CODE}` : ''
-
 export const useGenerateXML = () => {
 	const api = useApi()
 
 	return useMutation<GenerateXMLResponse, Error, GenerateXMLRequest>({
 		mutationFn: async (data) => {
-			const response = await api.post<GenerateXMLResponse>(`/generate_xml${codeParam}`, data)
+			const response = await api.post<GenerateXMLResponse>(`/generate_xml`, data)
 			return response.data
 		},
 	})

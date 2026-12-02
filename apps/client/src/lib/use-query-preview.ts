@@ -8,9 +8,6 @@ interface QueryPreview {
 	loading: boolean
 }
 
-const API_CODE = import.meta.env.VITE_API_CODE
-const codeParam = API_CODE ? `?code=${API_CODE}` : ''
-
 // Shows the query the server would send for one row, using the same code as the search
 export const useQueryPreview = (
 	row: Record<string, unknown> | undefined,
@@ -31,7 +28,7 @@ export const useQueryPreview = (
 		const timer = setTimeout(async () => {
 			try {
 				const response = await api.post<{ query: string; error: string }>(
-					`/preview_query${codeParam}`,
+					`/preview_query`,
 					{ appendSearchQuery: customQuery, row: JSON.parse(rowKey) },
 					{ signal: controller.signal },
 				)
