@@ -1,103 +1,47 @@
-# Snapicat
+# snAPIcat
 
-> **This is a fork** of [boston-library/snapicat](https://github.com/boston-library/snapicat), originally published by Boston Public Library. It's maintained separately and uses the same [MIT License](LICENSE.txt). This fork doesn't include the original Azure deployment workflows.
+> **This is a fork** of [boston-library/snapicat](https://github.com/boston-library/snapicat), originally published by Boston Public Library. It's maintained separately and uses the same [MIT License](LICENSE.txt). This fork replaces Microsoft Entra ID and Azure hosting with sign-in through the web server, and serves the whole app from one Python server.
 
-**Snapicat** is a monorepo for a **Worldcat OCLC** workflow app: upload Excel data, search variables against the OCLC API, and generate MARC/MARCXML for cataloging. It consists of a **Vite + React** frontend and an **Azure Functions** (Python) backend that talk to the [OCLC Worldcat Metadata API](https://developer.api.oclc.org/wc-metadata-v2#/). The backend can also be ran as a web server through utilizing Fastapi via `app.py` file.
+**snAPIcat** is a web app for batch copy cataloging with the [OCLC WorldCat Metadata API](https://developer.api.oclc.org/wc-metadata-v2#/). Staff upload a spreadsheet, the app finds a WorldCat record for each row, and staff review the matches and download the records as MARC or MARCXML.
 
 ## What it does
 
-- **Upload** — Users upload Excel/CSV files; the app parses rows and displays them in a query table.
-- **Search** — Rows are sent to the backend in batches; the backend builds OCLC search queries, calls the API, and returns brief-bib data (e.g. OCLC number, title, author). Results are shown alongside original data (including “retrieved” vs “original” columns).
-- **Process** — Successful rows can be marked and moved to a “Processed” view. Processed records are stored locally (IndexedDB).
-- **Generate XML** — From the Processed page, users can generate MARC or MARCXML for selected OCLC numbers and download a single file.
+- **Upload:** staff upload an Excel file. Columns named with OCLC index codes, such as `ti` (title) and `au` (author), are used for searching. Columns starting with `!` are kept but not searched.
+- **Search:** the server searches OCLC for each row and returns the first result, with the original and retrieved values side by side. A custom query, such as `ti:{} AND au:{}`, can be used instead, and the page previews the exact search.
+- **Process:** staff move the matches they accept to the Processed page.
+- **Export:** the server downloads the full records and combines them into one MARC or MARCXML file. Records that can't be downloaded and repeated OCLC numbers are listed on the page.
 
-Authentication is **Azure AD (Microsoft)** via MSAL; the backend validates JWT and uses **OCLC WSKey** credentials to call the Worldcat API.
+**Matches must be reviewed by staff:** the app uses OCLC's first result and doesn't yet score how good a match is. Staff's spreadsheets and results are stored in their own browser, not on the server.
 
-## Tech stack
+## Try it
 
-| Layer   | Tech |
-|--------|------|
-| Client | React 19, Vite 7, TypeScript, TanStack Query, MSAL (Azure AD), Dexie (IndexedDB), Tailwind CSS, shadcn-style UI |
-| Server | Python 3.12, Azure Functions (or FastAPI standalone), OCLC API (OAuth + search/bibs) |
+You need Python 3.12 and Node.js 20 or later. From the repository root:
 
-## Repository structure
-
-| Path           | Description |
-|----------------|-------------|
-| `apps/client`  | Frontend. Own `package.json` and `node_modules`. |
-| `apps/server`  | Backend. Own `venv` and `requirements.txt`. |
-
-No NX or Turborepo; client and server are independent.
-
-## Run locally
-
-### Prerequisites
-
-- **Node.js** 20.x and **Yarn** (for the client)
-- **Python 3.12** (for the server; do not use 3.10, 3.11, or 3.13+ due to grpcio compatibility)
-- **OCLC WSKey + secret** and **Azure AD** app registration (tenant ID, client IDs for frontend and backend)
-
-### 1. Clone and env
-
-```bash
-git clone <repo-url>
-cd snapicat
+```sh
+./run-demo.sh
 ```
 
-Use **per-app** env files to avoid tooling and path issues (Vite and the standalone server each load `.env` from their own directory; a single root `.env` can cause wrong paths or missing variables).
+Then open http://127.0.0.1:8080/. **Demo mode** doesn't need an OCLC key or sign-in. Every record is made up, so don't import the files it creates. It only accepts connections from your own computer.
 
-- **Client:** `cd apps/client` then copy `apps/client/.env.example` to `apps/client/.env` and set the `VITE_*` variables (see [docs/client.md](docs/client.md)).
-- **Server:**  
-  - **Azure Functions:** copy `apps/server/local.settings.json.example` to `apps/server/local.settings.json` and set `OCLC_WSKEY`, `OCLC_SECRET`, `AZURE_CLIENT_ID`, `AZURE_TENANT_ID`, etc. (see [docs/server.md](docs/server.md)).  
-  - **Standalone (app.py):** copy `apps/server/.env.example` to `apps/server/.env` and fill in the same variables.
+## Install it on a server
 
-### 2. Client
+The app runs behind Apache, which signs people in with campus single sign-on and passes their username to the app. The app never sees passwords. See [Server installation](docs/server-installation.md).
 
-```bash
-cd apps/client
-yarn install
-yarn dev
-```
+## How it's built
 
-App runs at **http://localhost:5174** (or the port in `vite.config`). Point `VITE_API_BASE_URL` at your backend (e.g. `http://localhost:8080/api`).
-
-### 3. Server (Azure Functions)
-
-```bash
-cd apps/server
-python3.12 -m venv venv
-source venv/bin/activate   # Windows: venv\Scripts\activate
-pip install -r requirements.txt
-func start --port 8080 --cors http://localhost:5174
-```
-
-Functions are at **http://localhost:8080/api/search_books** and **http://localhost:8080/api/generate_xml**.
-
-Alternatively, run the **standalone FastAPI** server (see [docs/server.md](docs/server.md)):
-
-```bash
-cd apps/server
-source venv/bin/activate
-pip install -r requirements.txt
-python app.py
-```
-
-### 4. Use the app
-
-1. Open the client in the browser and sign in with Azure AD (an account with the required app roles).
-2. Upload an Excel file on the home page.
-3. Run “Search” to query OCLC; results fill into the table.
-4. Process selected rows; they appear on the Processed page.
-5. On the Processed page, generate MARC/MARCXML and download.
+| Part | Technology |
+|---|---|
+| Client (`apps/client`) | React 19, TypeScript, Vite, TanStack Query, Dexie (IndexedDB), Tailwind CSS |
+| Server (`apps/server`) | Python 3.12, FastAPI. Serves the API and the built client pages |
+| Sign-in | Apache with campus single sign-on, such as Shibboleth |
 
 ## Documentation
 
 | Doc | Contents |
-|-----|----------|
-| [**docs/client.md**](docs/client.md) | Client setup, env vars, **core logic** (MSAL/auth, IndexedDB, storage, pagination), and where to make edits. |
-| [**docs/server.md**](docs/server.md) | Server setup (venv, Azure Functions, standalone), **core logic** (OCLC token manager, OCLC service, auth validation, APIs), and where to make edits. |
-| [**docs/infrastructure.md**](docs/infrastructure.md) | Azure components (Storage static website, Front Door/CDN, Function App, Entra ID), custom domain flow, and how they connect. |
-| [**docs/deployment.md**](docs/deployment.md) | Manual deployment, plus reference docs for the original project's Azure workflows, which this fork doesn't include. |
-| [**docs/contribution.md**](docs/contribution.md) | Branch naming, commit messages, PR guidelines, and Biome setup (client). |
+|---|---|
+| [Server installation](docs/server-installation.md) | Apache, single sign-on, the systemd service and security notes |
+| [Server](docs/server.md) | Settings, tests, sign-in checks and how OCLC searches and exports work |
+| [Client](docs/client.md) | Building and developing the client, and where data is stored in the browser |
+| [Contributing](docs/contribution.md) | Branch names, commit messages and Biome |
 
-To run the server tests, see [Dependencies and tests](docs/server.md#dependencies-and-tests).
+GitHub runs the server tests, the client lint check and the client build for each pull request (`.github/workflows/test.yml`).
