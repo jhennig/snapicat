@@ -1,65 +1,57 @@
-# Client app - Local Development
+# Client app
 
-This doc covers the **Vite + React** client in this monorepo. The app lives in **`apps/client`**. Run all commands from the repo root with `apps/client` as the working directory, or `cd apps/client` first.
+This doc covers the **Vite + React** client in **`apps/client`**. The snAPIcat server provides the built client pages and the API at one address, so staff only need a web browser.
 
 ---
 
 ## 1. Prerequisites
 
-- **Node.js** 20.x (or LTS)
-- **Yarn** (package manager used by the project)
+- **Node.js** 20 or later
+- **Yarn 1** (or run `npm run build`, which uses the installed packages)
 
 ---
 
-## 2. Install and run
+## 2. Build and run
 
-From the repository root:
+To try the whole app, run `./run-demo.sh` from the repository root. It builds the client, starts the server in demo mode and serves both at http://127.0.0.1:8080/.
+
+To work on the client with live reloading, start the demo server, then run:
 
 ```sh
 cd apps/client
-yarn install
+yarn install --frozen-lockfile --ignore-scripts
 yarn dev
 ```
 
-The app will be available at `http://localhost:5174` (or the port configured in vite.config files).
+Open http://localhost:5174. The Vite dev server sends `/api` requests to the server at `127.0.0.1:8080`.
 
-Other scripts:
+| Script | Command | Description |
+|---|---|---|
+| Dev server | `yarn dev` | Start the Vite dev server |
+| Build | `yarn build` | Type-check, then build into `apps/client/dist` |
+| Lint and format | `yarn lint` / `yarn format` | Biome |
+| Check | `yarn ci` | Biome checks without changing files, as GitHub runs them |
 
-| Script     | Command        | Description              |
-|-----------|----------------|--------------------------|
-| Dev server| `yarn dev`     | Start Vite dev server    |
-| Build     | `yarn build`   | TypeScript + Vite build  |
-| Preview   | `yarn preview` | Preview production build|
-| Lint/format| `yarn lint` / `yarn format` | Biome lint and format |
-
----
-
-## 3. Environment variables
-
-Use a **`.env` in `apps/client`** so Vite loads it from the project root. A single `.env` at the **repository root** can cause issues: Vite’s default `envDir` is the config directory (`apps/client`), so a root `.env` is not loaded unless you change `envDir`, which can be brittle and confuse other tools.
-
-1. Copy the example file:  
-   `cp apps/client/.env.example apps/client/.env`  
-2. Edit `apps/client/.env` and set the values below. Do not commit `.env`; it is gitignored.
-
-**Client (Vite) variables** in `apps/client/.env`:
-
-| Variable | Purpose |
-|----------|---------|
-| `VITE_APP_TITLE` | App title used in HTML file (e.g. "My OCLC App") |
-| `VITE_APP_NAME`  | App name used to show on Login Page (e.g. "My Library") |
-| `VITE_API_BASE_URL` | Backend API base URL (e.g. `http://localhost:8080/api` or your deployed API) |
-| `VITE_BATCH_SIZE` | Batch size for API calls |
-| `VITE_AZURE_FE_APP_TENANT_ID` | Azure AD tenant ID (frontend) |
-| `VITE_AZURE_FE_APP_CLIENT_ID` | Azure AD client ID (frontend MSAL app) |
-| `VITE_AZURE_BE_APP_CLIENT_ID` | Azure AD client ID (backend app) |
-| `VITE_API_CODE` | Optional. When set, the client appends `?code=<value>` to `/search_books` and `/generate_xml` requests. Use only if your backend (e.g. Azure Functions with function key, or a custom API key) expects a key in the query string; leave unset if you rely solely on JWT Bearer auth. |
+The built pages use relative paths, so they work at any address, such as `https://server.example/snapicat/`.
 
 ---
 
-## 4. Backend
+## 3. Settings
 
-The client talks to the Azure Functions API. For local development, point `VITE_API_BASE_URL` at your local or deployed server. See [Server (apps/server)](./server.md) for running the API locally.
+All client settings are optional and are read when the client is built. To change them, copy `apps/client/.env.example` to `apps/client/.env`.
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `VITE_APP_TITLE` | `snAPIcat` | Title in the navigation bar and footer |
+| `VITE_APP_NAME` | `snAPIcat` | Name on the access page |
+| `VITE_BATCH_SIZE` | `100` | Rows sent to the server in each search request |
+| `VITE_LOGOUT_URL` | none | Single sign-on logout address, such as `/Shibboleth.sso/Logout`. Without it, there's no Log out option |
+
+---
+
+## 4. Server
+
+The client calls the API at `api/` next to the page. Every request includes the `X-Snapicat-Request: 1` header, which the server requires so other websites can't send requests using someone's sign-in. See [Server](./server.md).
 
 ---
 
@@ -67,17 +59,13 @@ The client talks to the Azure Functions API. For local development, point `VITE_
 
 This section describes how the client is built so you can make targeted edits (auth, data, storage, pagination).
 
-### 5.1 Authentication (MSAL + AuthContext)
+### 5.1 Sign-in (`src/context/authContext.tsx`)
 
-- **MSAL** (`@azure/msal-react`) is configured in `src/config/msal-instance.ts` and wrapped around the app in `App.tsx` via `MsalProvider`. All auth state and token handling live in **`src/context/authContext.tsx`** (`AuthProvider`, `useAuth`).
-- **Login:** `login()` uses `loginRedirect` with scopes `openid`, `profile`, `email`. After redirect, the app acquires an **access token** for the backend API (scope `api://<backend-client-id>/.default`) via `acquireTokenSilent` or `acquireTokenRedirect`.
-- **Role check:** The token’s JWT is decoded; the app requires one of roles (e.g. `MSAL_APP_NAME.Admin`, `MSAL_APP_NAME.User` or `ANY_SPECIFIC_NAME.Role`) defined in Azure for this application. If the user has no allowed role, the app clears auth state, preserves column-order localStorage (see below), clears the rest of localStorage, and redirects to `/login`.
-- **Token refresh:** `getValidAccessToken(minValidityMs)` is used before API calls (e.g. in `src/lib/api.ts` interceptors) to ensure the token is valid for at least 10 minutes; a background interval runs every minute to refresh when close to expiry.
-- **Logout:** We do **not** call `instance.logoutRedirect()`, because that signs the user out of their **Microsoft account** everywhere. Instead, **logout** in `authContext`:
-  - Clears React state (user, accessToken).
-  - Clears IndexedDB tables used for selection/query state: `checked_rows`, `unchecked_rows`, `recent_queried_successful_rows`.
-  - Clears **localStorage** but **restores** theme (`bookops-ui-theme`) and column orders (`adv_unprocessed_columnOrder`, `processed_columnOrder`).
-  - Calls `window.location.reload()` so the app restarts without the previous session. The user remains signed in to Microsoft; they can open the app again and sign in to this app specifically.
+- **The web server signs people in** with campus single sign-on before the app loads. The client never handles passwords or tokens.
+- **On load,** `AuthProvider` calls `GET api/me` to find out who is signed in and whether this is demo mode or local testing. If the server refuses, the access page (`src/pages/Login.tsx`) shows the server's message, such as which username isn't allowed, with a **Try again** button.
+- **Banners:** demo mode and local testing show a banner on every page (`src/components/ProtectedRoute.tsx`).
+- **Log out** clears selections stored in the browser (`checked_rows`, `unchecked_rows` and `recent_queried_successful_rows`), then goes to `VITE_LOGOUT_URL`. It's only shown when that setting is set.
+- **Expired sign-in:** if the server returns 401, the client asks the user to reload the page. Their data stays in the browser.
 
 ### 5.2 IndexedDB (Dexie)
 
@@ -91,15 +79,14 @@ The app uses **Dexie** (`src/lib/database.ts`) with a single database `BookOpsDa
 | **`unchecked_rows`** | Which row IDs are explicitly **unchecked** (so we don’t re-check them when loading). |
 | **`recent_queried_successful_rows`** | Row IDs that were successfully queried in the last run; used for UX (e.g. highlighting or batch behavior). |
 
-On **logout**, only `checked_rows`, `unchecked_rows`, and `recent_queried_successful_rows` are cleared; `adv_unprocessed` and `processedData` are left so data persists across “app logouts” until the user clears or resets.
+On **Log out**, only `checked_rows`, `unchecked_rows`, and `recent_queried_successful_rows` are cleared; `adv_unprocessed` and `processedData` are left so data persists across “app logouts” until the user clears or resets.
 
 ### 5.3 LocalStorage
 
 - **Column order:**  
   - `adv_unprocessed_columnOrder` — order of columns on the **query (home)** table.  
   - `processed_columnOrder` — order of columns on the **Processed** table.  
-  Both are preserved on **logout** and when clearing localStorage for role-denied users so the UI layout stays consistent.
-- **Theme:** `bookops-ui-theme` (used by the theme provider) is preserved on logout.
+- **Theme:** `bookops-ui-theme` is used by the theme provider.
 
 Column order is applied in the table components via `sortColumns()` in `src/lib/sort-columns.ts`, which respects “special” columns (e.g. `oclc_number`, `error`, `search_query`, `*_new` pairs) and merges stored order with current data columns.
 
@@ -113,7 +100,9 @@ Column order is applied in the table components via `sortColumns()` in `src/lib/
 
 | Area | Main files |
 |------|------------|
-| Auth, token, logout, roles | `src/context/authContext.tsx`, `src/config/msal-instance.ts` |
+| Sign-in check, banners, Log out | `src/context/authContext.tsx`, `src/components/ProtectedRoute.tsx`, `src/pages/Login.tsx` |
+| Client settings | `src/config/app.ts` |
+| Query preview | `src/lib/use-query-preview.ts` |
 | API client, interceptors, errors | `src/lib/api.ts` |
 | IndexedDB schema and access | `src/lib/database.ts` |
 | Session storage (page size, last page) | `src/lib/session-storage.ts` |

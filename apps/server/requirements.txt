@@ -12,18 +12,12 @@ anyio==4.16.0
     # via
     #   fastapi
     #   starlette
-azure-functions==1.26.0
-    # via -r requirements.in
 certifi==2026.11.20
     # via requests
-cffi==2.1.1
-    # via cryptography
 charset-normalizer==3.5.3
     # via requests
 click==8.5.1
     # via uvicorn
-cryptography==50.0.2
-    # via -r requirements.in
 fastapi==0.165.0
     # via -r requirements.in
 h11==0.16.0
@@ -32,20 +26,14 @@ idna==3.20
     # via
     #   anyio
     #   requests
-markupsafe==3.0.4
-    # via werkzeug
 opentelemetry-api==1.45.3
     # via fastapi
-pycparser==3.12
-    # via cffi
 pydantic==2.14.4
     # via
     #   -r requirements.in
     #   fastapi
 pydantic-core==2.50.5
     # via pydantic
-pyjwt==2.15.1
-    # via -r requirements.in
 python-dotenv==1.2.4
     # via -r requirements.in
 requests==2.34.2
@@ -69,5 +57,3 @@ urllib3==2.8.0
     # via requests
 uvicorn==0.55.0
     # via -r requirements.in
-werkzeug==3.1.9
-    # via azure-functions

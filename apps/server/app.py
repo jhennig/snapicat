@@ -1,184 +1,129 @@
-import os
-import json
-import logging
-from fastapi import FastAPI, Request
-from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse
+"""snAPIcat web app: the API and the built client pages at one address.
 
-# Load environment variables from .env file if it exists
+Run it behind a web server that handles sign-in (see docs/server-installation.md), or try it
+on your own computer with ./run-demo.sh.
+"""
+
+import logging
+import os
+from pathlib import Path
+from typing import Any, Dict, Tuple
+
+from fastapi import FastAPI, Request
+from fastapi.responses import JSONResponse
+from fastapi.staticfiles import StaticFiles
+
+# Load settings from apps/server/.env if it exists. Settings already in the environment win.
 try:
     from dotenv import load_dotenv
-    load_dotenv()
-except ImportError:
-    pass  # python-dotenv not available, continue without .env loading
 
-# Configure logging
+    load_dotenv(Path(__file__).with_name(".env"))
+except ImportError:
+    pass
+
+from src.generate_xml.handler import generate_xml
+from src.preview_query.handler import preview_query
+from src.search_books.handler import search_books
+from src.shared import auth
+from src.shared.services import demo_mode
+
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
 
-# Create FastAPI app
-app = FastAPI(
-    title="Worldcat OCLC API Server",
-    description="Standalone version of Worldcat OCLC APIs",
-    version="1.0.0"
-)
+auth.check_settings()
+if os.environ.get("DEV_USER", "").strip():
+    logger.warning("DEV_USER is set: sign-in is turned off. Only use this on your own computer.")
+if demo_mode():
+    logger.warning("DEMO_MODE is on: OCLC isn't contacted and every record is made up.")
 
-# Configure CORS. Only the local client is allowed unless CORS_ORIGINS lists other sites.
-# Credentials aren't allowed: the client sends its token in a header, not a cookie.
-DEFAULT_CORS_ORIGINS = "http://localhost:5174"
-cors_origins_env = os.environ.get("CORS_ORIGINS", DEFAULT_CORS_ORIGINS)
-allowed_origins = [origin.strip() for origin in cors_origins_env.split(",") if origin.strip()]
-
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=allowed_origins,
-    allow_credentials=False,
-    allow_methods=["*"],
-    allow_headers=["*"],
-)
-
-if "*" in allowed_origins:
-    origins_display = "All"
-else:
-    origins_display = ", ".join(allowed_origins) or "None"
+app = FastAPI(title="snAPIcat", version="2.0.0", docs_url=None, redoc_url=None, openapi_url=None)
 
 
-class MockHttpRequest:
-    """Mock Azure Functions HttpRequest from FastAPI Request"""
-
-    def __init__(self, fastapi_request: Request, body: dict = None):
-        self._fastapi_request = fastapi_request
-        self._body = body or {}
-        self.method = fastapi_request.method
-        self.headers = dict(fastapi_request.headers)
-
-    def get_json(self):
-        """Return the request body as JSON"""
-        return self._body
+def _error(status_code: int, message: str) -> JSONResponse:
+    return JSONResponse({"success": False, "error": message}, status_code=status_code)
 
 
-async def call_azure_handler(request: Request, handler):
-    """Call an Azure-style handler (main(req)) from FastAPI. Handler is from src.*.handler."""
+@app.middleware("http")
+async def require_sign_in(request: Request, call_next):
+    """Check sign-in for every API request, and block forged requests from other websites"""
+    if request.url.path.startswith("/api/"):
+        try:
+            request.state.user = auth.authenticate(request.headers)
+        except auth.AuthError as e:
+            return _error(e.status_code, e.message)
+        if request.method != "GET" and request.headers.get(auth.REQUEST_HEADER) != "1":
+            return _error(403, "This request didn't come from the snAPIcat pages.")
+    return await call_next(request)
+
+
+async def _json_body(request: Request) -> Any:
     try:
-        body = {}
-        if request.method in ["POST", "PUT", "PATCH"]:
-            try:
-                body = await request.json()
-            except Exception:
-                body = {}
+        return await request.json()
+    except ValueError:
+        return None
 
-        mock_req = MockHttpRequest(request, body)
-        response = await handler(mock_req)
 
-        # Convert Azure Functions response to FastAPI response
-        if hasattr(response, 'status_code') and hasattr(response, 'get_body'):
-            # Azure Functions response
-            status_code = response.status_code
-            headers = getattr(response, 'headers', {})
+def _respond(result: Tuple[int, Dict[str, Any]]) -> JSONResponse:
+    status_code, body = result
+    return JSONResponse(body, status_code=status_code)
 
-            # Get response body
-            if hasattr(response, 'get_body'):
-                body_content = response.get_body()
-                if isinstance(body_content, bytes):
-                    body_content = body_content.decode('utf-8')
-            else:
-                body_content = ""
 
-            # Try to parse as JSON
-            try:
-                json_data = json.loads(body_content)
-                return JSONResponse(content=json_data, status_code=status_code, headers=headers)
-            except ValueError:
-                # Return as plain text
-                from fastapi.responses import Response
-                return Response(content=body_content, status_code=status_code, headers=headers)
-
-        # Fallback
-        return JSONResponse(content={"error": "Invalid response format"}, status_code=500)
-
-    except Exception:
-        logger.exception("Error calling handler")
-        return JSONResponse(
-            content={"error": "Internal server error"},
-            status_code=500
-        )
+@app.get("/api/me")
+async def me(request: Request):
+    """Who is signed in, and whether this is a demo or local test"""
+    user: auth.User = request.state.user
+    return {"user": user.name, "demo": demo_mode(), "localTesting": user.local_testing}
 
 
 @app.post("/api/search_books")
-async def search_books(request: Request):
-    """Search books API endpoint (delegates to src.search_books.handler.main)."""
-    from src.search_books.handler import main as handler
-    return await call_azure_handler(request, handler)
+async def search_books_route(request: Request):
+    return _respond(await search_books(await _json_body(request)))
 
 
 @app.post("/api/generate_xml")
-async def generate_xml(request: Request):
-    """Generate XML API endpoint (delegates to src.generate_xml.handler.main)."""
-    from src.generate_xml.handler import main as handler
-    return await call_azure_handler(request, handler)
+async def generate_xml_route(request: Request):
+    return _respond(await generate_xml(await _json_body(request)))
 
 
 @app.post("/api/preview_query")
-async def preview_query(request: Request):
-    """Preview API endpoint (delegates to src.preview_query.handler.main)."""
-    from src.preview_query.handler import main as handler
-    return await call_azure_handler(request, handler)
+async def preview_query_route(request: Request):
+    return _respond(preview_query(await _json_body(request)))
 
 
-@app.get("/")
-async def root():
-    """Health check endpoint"""
-    return {
-        "message": "Worldcat OCLC API Server (Standalone)",
-        "status": "healthy",
-        "framework": "FastAPI",
-        "endpoints": [
-            "/api/search_books",
-            "/api/generate_xml",
-            "/api/preview_query"
-        ]
-    }
+@app.api_route("/api/{path:path}", methods=["GET", "POST", "PUT", "PATCH", "DELETE"])
+async def unknown_api_route(path: str):
+    return _error(404, "Not found")
 
 
 @app.get("/health")
 async def health():
-    """Detailed health check"""
+    """Health check. It shows whether settings are present, never their values."""
     return {
         "status": "healthy",
-        "version": "1.0.0",
-        "framework": "FastAPI (Standalone)",
-        "endpoints": [
-            "/api/search_books",
-            "/api/generate_xml",
-            "/api/preview_query"
-        ],
-        "environment": {
-            "oclc_wskey": "configured" if os.environ.get('OCLC_WSKEY') else "missing",
-            "oclc_secret": "configured" if os.environ.get('OCLC_SECRET') else "missing",
-            "azure_client_id": "configured" if os.environ.get('AZURE_CLIENT_ID') else "missing",
-            "azure_tenant_id": "configured" if os.environ.get('AZURE_TENANT_ID') else "missing",
-        }
+        "demo": demo_mode(),
+        "oclc_credentials": "configured" if os.environ.get("OCLC_WSKEY") and os.environ.get("OCLC_SECRET") else "missing",
+        "sign_in": "local testing" if os.environ.get("DEV_USER", "").strip()
+        else "configured" if os.environ.get("AUTH_PROXY_SECRET") else "missing",
     }
+
+
+# The built client pages (apps/client/dist), served at the app's address
+CLIENT_DIST = Path(os.environ.get("CLIENT_DIST", Path(__file__).resolve().parent.parent / "client" / "dist"))
+if (CLIENT_DIST / "index.html").is_file():
+    app.mount("/", StaticFiles(directory=CLIENT_DIST, html=True), name="client")
+else:
+    @app.get("/")
+    async def client_not_built():
+        return _error(503, f"The client pages aren't built. Run `npm run build` in apps/client (looked in {CLIENT_DIST}).")
 
 
 if __name__ == "__main__":
     import uvicorn
 
-    # Get configuration from environment
-    # Only this computer can connect unless HOST is changed, for example to 0.0.0.0
+    # Only this computer can connect unless HOST is changed. Behind Apache, keep 127.0.0.1.
     host = os.environ.get("HOST", "127.0.0.1")
     port = int(os.environ.get("PORT", "8080"))
     auto_reload = os.environ.get("AUTO_RELOAD", "false") == "true"
 
-    print("🚀 Starting Worldcat OCLC Standalone API Server")
-    print(f"📍 Host: {host}")
-    print(f"🔌 Port: {port}")
-    print(f"🌐 CORS Origins: {origins_display}")
-
-    uvicorn.run(
-        "app:app",
-        host=host,
-        port=port,
-        reload=auto_reload,
-        log_level="info"
-    )
+    print(f"Starting snAPIcat at http://{host}:{port}/")
+    uvicorn.run("app:app", host=host, port=port, reload=auto_reload, log_level="info")

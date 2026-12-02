@@ -34,9 +34,8 @@ PLACEHOLDER = re.compile(r'(\b[A-Za-z][A-Za-z0-9]*)(:|=)\s*("?)\{([^{}]*)\}\3')
 class OCLCService:
     """Service for interacting with OCLC API"""
     def __init__(self, token_manager: OCLCTokenManager):
+        # The token manager checks the OCLC credentials
         self.token_manager = token_manager
-        self.wskey = os.environ.get('OCLC_WSKEY')
-        self.secret = os.environ.get('OCLC_SECRET')
         self._correlation_id = str(uuid.uuid4())
         self.row_id = 0
         self.api_usage = None
@@ -46,8 +45,17 @@ class OCLCService:
         self._concurrency_limit = 8
         self._sem = asyncio.Semaphore(self._concurrency_limit)
 
-        if not self.wskey or not self.secret:
-            raise ValueError(ERROR_MESSAGES['MISSING_CREDENTIALS'])
+    async def _send_search(self, url: str, headers: Dict[str, str]) -> requests.Response:
+        """Send one brief-bibs search to OCLC. Demo mode replaces this."""
+        session = Session()
+        prepared_request = session.prepare_request(Request('GET', url, headers=headers))
+        return await asyncio.to_thread(session.send, prepared_request, timeout=30)
+
+    async def _fetch_record(self, oclc_number: str, headers: Dict[str, str]) -> requests.Response:
+        """Download one full record from OCLC. Demo mode replaces this."""
+        return await asyncio.to_thread(
+            requests.get, f"{OCLC_API_BASE_URL}/manage/bibs/{oclc_number}", headers=headers, timeout=30
+        )
 
     async def batch_search(self, search_criteria: List[Dict[str, Any]], append_query: str, sorting_order: str, isRefining: bool) -> List[Dict[str, Any]]:
         """Perform batch search for multiple criteria"""
@@ -121,14 +129,8 @@ class OCLCService:
                 url = f"{OCLC_API_BASE_URL}/search/brief-bibs?q={query.replace('#', '%23')}&orderBy={sorting_order}"
 
 
-                session = Session()
-
-                request = Request('GET', url, headers=headers)
-                prepared_request = session.prepare_request(request)
-                prepared_request.url = prepared_request.url
-
                 async with self._sem:
-                    response = await asyncio.to_thread(session.send, prepared_request, timeout=30)
+                    response = await self._send_search(url, headers)
                 # Handle token expiration
                 if response.status_code == 401:
                     # Get a new token for the retry instead of reusing the rejected one
@@ -607,12 +609,7 @@ class OCLCService:
         async def fetch_one(oclc_number: str) -> Optional[Any]:
             try:
                 async with self._sem:
-                    response = await asyncio.to_thread(
-                        requests.get,
-                        f"{OCLC_API_BASE_URL}/manage/bibs/{oclc_number}",
-                        headers=headers,
-                        timeout=30
-                    )
+                    response = await self._fetch_record(oclc_number, headers)
                 response.raise_for_status()
                 if int(response.headers.get('x-ratelimit-remaining-day', '1')) == 0:
                     logging.warning(f"[{self._correlation_id}] Rate limit may be exceeded soon - remaining day is 0")

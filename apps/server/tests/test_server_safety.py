@@ -1,11 +1,9 @@
 """Tests for OCLC token reuse, standalone server defaults and error responses. All data is made up."""
 
 import asyncio
-import importlib
 import json
 import textwrap
 
-import azure.functions as func
 import pytest
 import requests
 
@@ -68,39 +66,11 @@ def test_rejected_token_is_replaced_on_retry(token_requests, monkeypatch, make_r
     assert sent_tokens == ["Bearer token-1", "Bearer token-2"]
 
 
-@pytest.fixture
-def standalone_app(monkeypatch):
-    def load(**settings):
-        for name in ("CORS_ORIGINS", "HOST", "AUTO_RELOAD"):
-            monkeypatch.delenv(name, raising=False)
-        for name, value in settings.items():
-            monkeypatch.setenv(name, value)
-        import app
+def test_server_starts_locally_without_reload(monkeypatch):
+    for name in ("HOST", "AUTO_RELOAD"):
+        monkeypatch.delenv(name, raising=False)
+    import app as module
 
-        return importlib.reload(app)
-
-    return load
-
-
-def cors_options(module):
-    (middleware,) = [m for m in module.app.user_middleware if m.cls.__name__ == "CORSMiddleware"]
-    return middleware.kwargs
-
-
-def test_standalone_cors_allows_only_local_client_by_default(standalone_app):
-    options = cors_options(standalone_app())
-    assert options["allow_origins"] == ["http://localhost:5174"]
-    assert options["allow_credentials"] is False
-
-
-def test_standalone_cors_uses_configured_sites_without_credentials(standalone_app):
-    options = cors_options(standalone_app(CORS_ORIGINS="https://a.example, https://b.example"))
-    assert options["allow_origins"] == ["https://a.example", "https://b.example"]
-    assert options["allow_credentials"] is False
-
-
-def test_standalone_server_starts_locally_without_reload(standalone_app, monkeypatch):
-    module = standalone_app()
     started = {}
     monkeypatch.setattr("uvicorn.run", lambda *args, **kwargs: started.update(kwargs))
     source = open(module.__file__).read().split('if __name__ == "__main__":', 1)[1]
@@ -111,17 +81,12 @@ def test_standalone_server_starts_locally_without_reload(standalone_app, monkeyp
 
 
 def test_unexpected_error_hides_details(monkeypatch):
-    async def allow(req):
-        return {"roles": ["BPLOCLC.User"]}
-
     def broken():
         raise RuntimeError("secret internal detail")
 
-    monkeypatch.setattr(search_handler, "validate_token", allow)
-    monkeypatch.setattr(search_handler, "get_token_manager", broken)
-    body = json.dumps({"books": [{"ti": "Dune"}]}).encode()
-    response = asyncio.run(search_handler.main(func.HttpRequest("POST", "/", body=body)))
+    monkeypatch.setattr(search_handler, "get_oclc_service", broken)
+    status, body = asyncio.run(search_handler.search_books({"books": [{"ti": "Dune"}]}))
 
-    assert response.status_code == 500
-    assert "secret internal detail" not in response.get_body().decode()
-    assert "Reference:" in response.get_body().decode()
+    assert status == 500
+    assert "secret internal detail" not in json.dumps(body)
+    assert "Reference:" in body["message"]

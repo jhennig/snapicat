@@ -1,1 +1,1 @@
-# Search books Azure Function handler.
+# Batch search handler.

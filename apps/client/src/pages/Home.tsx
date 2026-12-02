@@ -12,6 +12,7 @@ import {
 	SelectTrigger,
 	SelectValue,
 } from '@/components/ui/select'
+import { APP_TITLE, BATCH_SIZE } from '@/config/app'
 import { useToast } from '@/hooks/use-toast'
 import type { SearchResponse } from '@/lib/api'
 import { type DynamicRecord, db } from '@/lib/database'
@@ -84,9 +85,6 @@ const Home = () => {
 	const navigate = useNavigate()
 	const [searchParams, setSearchParams] = useSearchParams()
 	const { toast } = useToast()
-
-	const APP_TITLE = import.meta.env.VITE_APP_TITLE
-	const BATCH_SIZE = Number.parseInt(import.meta.env.VITE_BATCH_SIZE)
 
 	const hasUnprocessedData = uploadedData.length > 0
 

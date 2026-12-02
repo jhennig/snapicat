@@ -20,7 +20,5 @@ export interface ColumnConfig {
 
 export interface User {
 	id: string
-	email: string
 	name: string
-	accessToken?: string
 }

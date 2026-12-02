@@ -5,6 +5,8 @@ import { defineConfig } from 'vite'
 
 // https://vite.dev/config/
 export default defineConfig({
+	// Relative paths, so the built pages work at any address, such as /snapicat/
+	base: './',
 	plugins: [react(), tailwindcss()],
 	resolve: {
 		alias: {
@@ -12,6 +14,10 @@ export default defineConfig({
 		},
 	},
 	server: {
-		port: 5174
-	}
+		port: 5174,
+		// For `yarn dev`: send API requests to the snAPIcat server started with ./run-demo.sh
+		proxy: {
+			'/api': 'http://127.0.0.1:8080',
+		},
+	},
 })
