@@ -703,6 +703,20 @@ const Home = () => {
 			return
 		}
 
+		// A custom query without {} or a leading AND, OR or NOT sends the same search for every row
+		const customQuery = unifiedSearch.trim()
+		if (
+			selectedRows.length > 1 &&
+			customQuery &&
+			!/\{[^{}]*\}/.test(customQuery) &&
+			!/^(AND|OR|NOT)\s/i.test(customQuery) &&
+			!window.confirm(
+				`This custom query doesn't use any {} placeholders, so all ${selectedRows.length} selected rows will get the same search and probably the same record. Search anyway?`,
+			)
+		) {
+			return
+		}
+
 		const calculatedTotalBatches = Math.ceil(selectedRows.length / BATCH_SIZE)
 
 		setIsSearching(true)

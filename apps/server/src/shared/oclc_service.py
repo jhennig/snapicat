@@ -302,28 +302,36 @@ class OCLCService:
         return pattern.sub(repl, query)
 
     def _build_query_from_criteria(self, criteria: Dict[str, Any], restricted_first_fields: set) -> str:
-        """Build query from criteria fields only, or return '' if they are all blank"""
-        query = ''
-
+        """Build query from criteria fields only, or return '' if there's nothing safe to search for"""
+        terms = []
         for key, value in criteria.items():
             if not self._is_search_field(key):
                 continue
             clean_value = self._clean_search_value(value)
-            if not clean_value:
-                continue
+            if clean_value:
+                operator, field = self._parse_criteria_key(key)
+                terms.append((operator, field, f'{field}:{clean_value}'))
 
-            operator, field = self._parse_criteria_key(key)
-            term = f'{field}:{clean_value}'
-            if query:
-                query = f'{query} {operator} {term}'
-            elif operator == 'NOT':
-                # A query can't start by excluding something
-                return ''
-            elif field in restricted_first_fields:
-                query = f'kw:book AND {term}'
+        if not terms or terms[0][0] == 'NOT':
+            # A query can't start by excluding something
+            return ''
+
+        if terms[0][1] in restricted_first_fields:
+            if all(operator == 'AND' for operator, _, _ in terms):
+                # Start with a field OCLC allows first. With only AND, order doesn't change the meaning.
+                allowed = [t for t in terms if t[1] not in restricted_first_fields]
+                if not allowed:
+                    # A year or similar on its own would match unrelated records
+                    return ''
+                terms.remove(allowed[0])
+                terms.insert(0, allowed[0])
             else:
-                query = term
+                # Reordering would change the meaning of OR or NOT, so use the original workaround
+                terms.insert(0, ('AND', 'kw', 'kw:book'))
 
+        query = terms[0][2]
+        for operator, _, term in terms[1:]:
+            query = f'{query} {operator} {term}'
         return query
 
     def _build_append_query(self, criteria: Dict[str, Any], append_query: str) -> str:
