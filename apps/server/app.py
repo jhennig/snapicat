@@ -121,6 +121,13 @@ async def generate_xml(request: Request):
     return await call_azure_handler(request, handler)
 
 
+@app.post("/api/preview_query")
+async def preview_query(request: Request):
+    """Preview API endpoint (delegates to src.preview_query.handler.main)."""
+    from src.preview_query.handler import main as handler
+    return await call_azure_handler(request, handler)
+
+
 @app.get("/")
 async def root():
     """Health check endpoint"""
@@ -130,7 +137,8 @@ async def root():
         "framework": "FastAPI",
         "endpoints": [
             "/api/search_books",
-            "/api/generate_xml"
+            "/api/generate_xml",
+            "/api/preview_query"
         ]
     }
 
@@ -144,7 +152,8 @@ async def health():
         "framework": "FastAPI (Standalone)",
         "endpoints": [
             "/api/search_books",
-            "/api/generate_xml"
+            "/api/generate_xml",
+            "/api/preview_query"
         ],
         "environment": {
             "oclc_wskey": "configured" if os.environ.get('OCLC_WSKEY') else "missing",
