@@ -22,6 +22,7 @@ const Processed = () => {
 	const [exportWarning, setExportWarning] = useState<{
 		missing: string[]
 		withoutNumber: number
+		duplicates: { number: string; rows: number }[]
 	} | null>(null)
 	const generateXMLMutation = useGenerateXML()
 
@@ -174,9 +175,19 @@ const Processed = () => {
 		}
 
 		try {
-			const oclcNumbers = processedRecords
-				.map((row) => row.oclc_number)
-				.filter((num): num is string => !!num)
+			const rowNumbers = processedRecords
+				.map((row) => String(row.oclc_number ?? '').trim())
+				.filter((num) => num !== '')
+			const rowCounts = new Map<string, number>()
+			for (const num of rowNumbers) {
+				rowCounts.set(num, (rowCounts.get(num) ?? 0) + 1)
+			}
+			// Include each record once. Repeated numbers, such as multiple copies, would
+			// otherwise put the same record in the file more than once.
+			const oclcNumbers = [...rowCounts.keys()]
+			const duplicates = [...rowCounts]
+				.filter(([, rows]) => rows > 1)
+				.map(([number, rows]) => ({ number, rows }))
 
 			if (oclcNumbers.length === 0) {
 				toast({
@@ -207,9 +218,11 @@ const Processed = () => {
 			document.body.removeChild(link)
 			window.URL.revokeObjectURL(url)
 
-			const withoutNumber = processedRecords.length - oclcNumbers.length
+			const withoutNumber = processedRecords.length - rowNumbers.length
+			if (response.missing.length > 0 || withoutNumber > 0 || duplicates.length > 0) {
+				setExportWarning({ missing: response.missing, withoutNumber, duplicates })
+			}
 			if (response.missing.length > 0 || withoutNumber > 0) {
-				setExportWarning({ missing: response.missing, withoutNumber })
 				toast({
 					title: 'Export Incomplete',
 					description: 'Some records are missing from the file. See the list on this page.',
@@ -309,7 +322,7 @@ const Processed = () => {
 			{exportWarning && (
 				<Card role='alert' className='border-destructive'>
 					<CardHeader>
-						<CardTitle>Some records are missing from the last export</CardTitle>
+						<CardTitle>Check the last export</CardTitle>
 					</CardHeader>
 					<CardContent className='space-y-2 text-sm'>
 						{exportWarning.missing.length > 0 && (
@@ -320,6 +333,12 @@ const Processed = () => {
 						)}
 						{exportWarning.withoutNumber > 0 && (
 							<p>Rows without an OCLC number: {exportWarning.withoutNumber}</p>
+						)}
+						{exportWarning.duplicates.length > 0 && (
+							<p className='break-words'>
+								Included once, but found in more than one row ({exportWarning.duplicates.length}):{' '}
+								{exportWarning.duplicates.map((d) => `${d.number} (${d.rows} rows)`).join(', ')}
+							</p>
 						)}
 					</CardContent>
 				</Card>

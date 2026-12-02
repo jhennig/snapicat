@@ -40,4 +40,5 @@ jobs:
         with:
           node-version: 20.x
       - run: yarn install --frozen-lockfile --ignore-scripts
+      - run: yarn ci
       - run: yarn build
