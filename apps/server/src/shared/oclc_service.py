@@ -13,7 +13,7 @@ import xml.etree.ElementTree as ET
 
 from .oclc_token_manager import OCLCTokenManager
 from .constants import (
-    OCLC_API_BASE_URL, BATCH_SIZE,
+    OCLC_API_BASE_URL, BATCH_SIZE, RETRIEVED_FIELDS,
     DEFAULT_HEADERS, ERROR_MESSAGES
 )
 
@@ -108,7 +108,8 @@ class OCLCService:
 
         for attempt in range(self._max_retries):
             try:
-                access_token = self.token_manager.get_shared_token()
+                # Token requests can wait and retry, so keep them off the event loop
+                access_token = await asyncio.to_thread(self.token_manager.get_shared_token)
                 headers = {
                     **DEFAULT_HEADERS,
                     'Authorization': f'Bearer {access_token}'
@@ -130,6 +131,9 @@ class OCLCService:
                     response = await asyncio.to_thread(session.send, prepared_request, timeout=30)
                 # Handle token expiration
                 if response.status_code == 401:
+                    # Get a new token for the retry instead of reusing the rejected one
+                    if hasattr(self.token_manager, 'invalidate'):
+                        self.token_manager.invalidate()
                     if attempt < self._max_retries - 1:
                         logging.warning(f"[{self._correlation_id}] Token expired, retrying...")
                         await asyncio.sleep(self._retry_delay * (attempt + 1))
@@ -171,7 +175,7 @@ class OCLCService:
                                 error_message = error_data['detail']
                             elif 'title' in error_data:
                                 error_message = error_data['title']
-                        except:
+                        except ValueError:
                             # If we can't parse the JSON, use the original error
                             pass
 
@@ -179,9 +183,11 @@ class OCLCService:
                 logging.warning(f"[{self._correlation_id}] API request failed (attempt {attempt + 1}/{self._max_retries}): {str(e)}")
                 await asyncio.sleep(self._retry_delay * (attempt + 1))
 
-            except Exception as e:
-                logging.error(f"[{self._correlation_id}] Unexpected error: {str(e)}")
-                return self._build_error_response(criteria, str(e), isRefining)
+            except Exception:
+                logging.exception(f"[{self._correlation_id}] Unexpected search error")
+                return self._build_error_response(
+                    criteria, f"Search failed because of a server error. Reference: {self._correlation_id}", isRefining
+                )
 
     def _build_search_query(self, criteria: Dict[str, Any], append_query: str) -> str:
         """Build an OCLC query, or return '' if there is nothing safe to search for.
@@ -392,17 +398,7 @@ class OCLCService:
                 result['rowId'] = original_criteria['rowId']
 
             # Define field mappings (base_field -> api_field)
-            field_mappings = {
-                'ti': 'title',
-                'au': 'creator',
-                'la': 'language',
-                'pb': 'publisher',
-                'pl': 'publicationPlace',
-                'yr': 'machineReadableDate',
-                'bn': 'isbns',
-                'pn': 'contributor',
-                'in': 'issns'
-            }
+            field_mappings = RETRIEVED_FIELDS
             
             new_field_mappings = {
                 'title': 'ti_new',
@@ -517,17 +513,7 @@ class OCLCService:
             result['rowId'] = original_criteria['rowId']
 
         # Define field mappings (base_field -> api_field) to mirror _parse_search_response behavior
-        field_mappings = {
-            'ti': 'title',
-            'au': 'creator',
-            'la': 'language',
-            'pb': 'publisher',
-            'pl': 'publicationPlace',
-            'yr': 'machineReadableDate',
-            'bn': 'isbns',
-            'pn': 'contributor',
-            'in': 'issns'
-        }
+        field_mappings = RETRIEVED_FIELDS
 
         # Add original search fields in order (excluding ! fields)
         for field_key in original_criteria.keys():
@@ -597,7 +583,7 @@ class OCLCService:
             format_type: Either 'marcxml' for MARCXML format or 'marc' for raw MARC format
         """
 
-        access_token = self.token_manager.get_shared_token()
+        access_token = await asyncio.to_thread(self.token_manager.get_shared_token)
 
         # Set appropriate Accept header based on format type
         if format_type == "marcxml":

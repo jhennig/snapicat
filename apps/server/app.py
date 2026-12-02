@@ -23,19 +23,16 @@ app = FastAPI(
     version="1.0.0"
 )
 
-# Configure CORS - read allowed origins from environment
-cors_origins_env = os.environ.get("CORS_ORIGINS", "")
-if cors_origins_env.strip():
-    # Split by comma and strip whitespace
-    allowed_origins = [origin.strip() for origin in cors_origins_env.split(",") if origin.strip()]
-else:
-    # Default to all origins if not specified
-    allowed_origins = ["*"]
+# Configure CORS. Only the local client is allowed unless CORS_ORIGINS lists other sites.
+# Credentials aren't allowed: the client sends its token in a header, not a cookie.
+DEFAULT_CORS_ORIGINS = "http://localhost:5174"
+cors_origins_env = os.environ.get("CORS_ORIGINS", DEFAULT_CORS_ORIGINS)
+allowed_origins = [origin.strip() for origin in cors_origins_env.split(",") if origin.strip()]
 
 app.add_middleware(
     CORSMiddleware,
     allow_origins=allowed_origins,
-    allow_credentials=True,
+    allow_credentials=False,
     allow_methods=["*"],
     allow_headers=["*"],
 )
@@ -43,7 +40,7 @@ app.add_middleware(
 if "*" in allowed_origins:
     origins_display = "All"
 else:
-    origins_display = ", ".join(allowed_origins)
+    origins_display = ", ".join(allowed_origins) or "None"
 
 
 class MockHttpRequest:
@@ -91,7 +88,7 @@ async def call_azure_handler(request: Request, handler):
             try:
                 json_data = json.loads(body_content)
                 return JSONResponse(content=json_data, status_code=status_code, headers=headers)
-            except:
+            except ValueError:
                 # Return as plain text
                 from fastapi.responses import Response
                 return Response(content=body_content, status_code=status_code, headers=headers)
@@ -99,10 +96,10 @@ async def call_azure_handler(request: Request, handler):
         # Fallback
         return JSONResponse(content={"error": "Invalid response format"}, status_code=500)
 
-    except Exception as e:
-        logger.error(f"Error calling handler: {e}")
+    except Exception:
+        logger.exception("Error calling handler")
         return JSONResponse(
-            content={"error": str(e), "message": "Internal server error"},
+            content={"error": "Internal server error"},
             status_code=500
         )
 
@@ -168,9 +165,10 @@ if __name__ == "__main__":
     import uvicorn
 
     # Get configuration from environment
-    host = os.environ.get("HOST", "0.0.0.0")
+    # Only this computer can connect unless HOST is changed, for example to 0.0.0.0
+    host = os.environ.get("HOST", "127.0.0.1")
     port = int(os.environ.get("PORT", "8080"))
-    auto_reload = os.environ.get("AUTO_RELOAD", "true") == "true"
+    auto_reload = os.environ.get("AUTO_RELOAD", "false") == "true"
 
     print("🚀 Starting Worldcat OCLC Standalone API Server")
     print(f"📍 Host: {host}")

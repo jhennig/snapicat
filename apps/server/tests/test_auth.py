@@ -32,8 +32,8 @@ def call(handler, monkeypatch, signing_key=KEY, **changes):
     def fail(*args, **kwargs):
         pytest.fail("OCLC should not be used")
 
-    if hasattr(handler, "OCLCTokenManager"):
-        monkeypatch.setattr(handler, "OCLCTokenManager", fail)
+    if hasattr(handler, "get_token_manager"):
+        monkeypatch.setattr(handler, "get_token_manager", fail)
     now = int(time.time())
     claims = {
         "aud": "api",

@@ -1,5 +1,7 @@
 import os
 import logging
+import threading
+import time
 from typing import Dict, Any, Optional
 import uuid
 from datetime import datetime, timedelta
@@ -24,12 +26,24 @@ class OCLCTokenManager:
         self._token_expiry: Optional[datetime] = None
         self._max_retries = 3
         self._retry_delay = 1  # seconds
+        self._lock = threading.Lock()
 
         if not self.wskey or not self.secret:
             raise ValueError(ERROR_MESSAGES['MISSING_CREDENTIALS'])
 
     def get_shared_token(self) -> str:
         """Get a valid access token, reusing existing token if possible"""
+        # The lock stops parallel searches from all requesting a new token at once
+        with self._lock:
+            return self._get_token()
+
+    def invalidate(self) -> None:
+        """Stop using the current token, for example after OCLC rejects it"""
+        with self._lock:
+            self._current_token = None
+            self._token_expiry = None
+
+    def _get_token(self) -> str:
         try:
             # Check if we have a valid token
             if self._is_token_valid():
@@ -47,7 +61,6 @@ class OCLCTokenManager:
                     if attempt == self._max_retries - 1:
                         raise
                     logging.warning(f"[{self._correlation_id}] Token request failed (attempt {attempt + 1}/{self._max_retries}): {str(e)}")
-                    import time
                     time.sleep(self._retry_delay * (attempt + 1))  # Exponential backoff
 
         except Exception as e:
@@ -69,7 +82,8 @@ class OCLCTokenManager:
         response = requests.post(
             OCLC_OAUTH_URL,
             data=data,
-            auth=HTTPBasicAuth(self.wskey, self.secret)
+            auth=HTTPBasicAuth(self.wskey, self.secret),
+            timeout=30
         )
         response.raise_for_status()
         return response.json()
@@ -77,3 +91,16 @@ class OCLCTokenManager:
     def can_make_request(self) -> bool:
         """Check if we can make a new request based on token validity"""
         return self._is_token_valid()
+
+
+_shared_manager: Optional[OCLCTokenManager] = None
+_shared_lock = threading.Lock()
+
+
+def get_token_manager() -> OCLCTokenManager:
+    """Return one token manager for the whole server process, so its cached token is reused"""
+    global _shared_manager
+    with _shared_lock:
+        if _shared_manager is None:
+            _shared_manager = OCLCTokenManager()
+        return _shared_manager

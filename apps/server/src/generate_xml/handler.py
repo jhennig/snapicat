@@ -9,7 +9,7 @@ from pydantic import BaseModel, Field
 import uuid
 
 from src.shared.oclc_service import OCLCService
-from src.shared.oclc_token_manager import OCLCTokenManager
+from src.shared.oclc_token_manager import get_token_manager
 from src.shared.auth_token_validation import has_allowed_role, validate_token
 
 class GenerateXmlRequestDTO(BaseModel):
@@ -88,7 +88,7 @@ async def main(req: func.HttpRequest) -> func.HttpResponse:
 
         # Initialize OCLC service
         try:
-            token_manager = OCLCTokenManager()
+            token_manager = get_token_manager()
             oclc_service = OCLCService(token_manager)
         except ValueError as ve:
             logging.error(f"[{correlation_id}] OCLC config error: {str(ve)}")
@@ -132,8 +132,8 @@ async def main(req: func.HttpRequest) -> func.HttpResponse:
         return func.HttpResponse(
             json.dumps({
                 "success": False,
-                "error": str(e),
-                "message": "Validation error"
+                "error": "Validation error",
+                "message": f"Reference: {correlation_id}"
             }),
             status_code=400,
             headers={"Content-Type": "application/json"}
@@ -143,8 +143,8 @@ async def main(req: func.HttpRequest) -> func.HttpResponse:
         return func.HttpResponse(
             json.dumps({
                 "success": False,
-                "error": str(e),
-                "message": "Error generating XML"
+                "error": "Error generating XML",
+                "message": f"Reference: {correlation_id}"
             }),
             status_code=500,
             headers={"Content-Type": "application/json"}

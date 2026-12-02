@@ -12,11 +12,7 @@ anyio==4.16.0
     # via
     #   fastapi
     #   starlette
-azure-core==1.41.0
-    # via azure-storage-blob
 azure-functions==1.26.0
-    # via -r requirements.in
-azure-storage-blob==12.31.1
     # via -r requirements.in
 certifi==2026.11.20
     # via requests
@@ -27,11 +23,7 @@ charset-normalizer==3.5.3
 click==8.5.1
     # via uvicorn
 cryptography==50.0.2
-    # via
-    #   -r requirements.in
-    #   azure-storage-blob
-et-xmlfile==2.0.0
-    # via openpyxl
+    # via -r requirements.in
 fastapi==0.165.0
     # via -r requirements.in
 h11==0.16.0
@@ -40,18 +32,10 @@ idna==3.20
     # via
     #   anyio
     #   requests
-isodate==0.7.2
-    # via azure-storage-blob
 markupsafe==3.0.4
     # via werkzeug
-numpy==2.5.5
-    # via pandas
-openpyxl==3.1.5
-    # via -r requirements.in
 opentelemetry-api==1.45.3
     # via fastapi
-pandas==3.1.2
-    # via -r requirements.in
 pycparser==3.12
     # via cffi
 pydantic==2.14.4
@@ -59,29 +43,18 @@ pydantic==2.14.4
     #   -r requirements.in
     #   fastapi
 pydantic-core==2.50.5
-    # via
-    #   -r requirements.in
-    #   pydantic
+    # via pydantic
 pyjwt==2.15.1
     # via -r requirements.in
-python-dateutil==4.0.0
-    # via
-    #   -r requirements.in
-    #   pandas
 python-dotenv==1.2.4
     # via -r requirements.in
 requests==2.34.2
-    # via
-    #   -r requirements.in
-    #   azure-core
+    # via -r requirements.in
 starlette==1.10.0
     # via fastapi
 typing-extensions==4.16.0
     # via
-    #   -r requirements.in
     #   anyio
-    #   azure-core
-    #   azure-storage-blob
     #   fastapi
     #   opentelemetry-api
     #   pydantic
@@ -92,8 +65,6 @@ typing-inspection==0.4.5
     # via
     #   fastapi
     #   pydantic
-tzdata==2026.6
-    # via python-dateutil
 urllib3==2.8.0
     # via requests
 uvicorn==0.55.0
