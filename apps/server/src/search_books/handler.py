@@ -8,7 +8,7 @@ import asyncio
 from typing import List, Dict, Any
 
 from src.shared.oclc_service import OCLCService
-from src.shared.oclc_token_manager import OCLCTokenManager
+from src.shared.oclc_token_manager import get_token_manager
 from src.shared.auth_token_validation import has_allowed_role, validate_token
 from src.shared.constants import BATCH_SIZE
 from src.search_books.dto_class import SearchRequestDTO
@@ -105,7 +105,7 @@ async def main(req: func.HttpRequest) -> func.HttpResponse:
 
         # Initialize OCLC service
         try:
-            token_manager = OCLCTokenManager()
+            token_manager = get_token_manager()
             oclc_service = OCLCService(token_manager)
         except ValueError as ve:
             logging.error(f"[{correlation_id}] OCLC config error: {str(ve)}")
@@ -185,8 +185,8 @@ async def main(req: func.HttpRequest) -> func.HttpResponse:
         return func.HttpResponse(
             json.dumps({
                 "success": False,
-                "error": str(e),
-                "message": "Error processing search request"
+                "error": "Error processing search request",
+                "message": f"Reference: {correlation_id}"
             }),
             status_code=500,
             headers={"Content-Type": "application/json"}

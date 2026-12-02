@@ -13,16 +13,17 @@ AZURE_AD_DISCOVERY_PATH = "/discovery/v2.0/keys"
 # Search Configuration
 BATCH_SIZE = 100
 
-# Field Mappings
-SEARCH_FIELD_MAPPING: Dict[str, str] = {
-    'title': 'ti',
-    'author': 'au',
-    'publisher': 'pb',
-    'isbn': 'bn',
-    'issn': 'in',
-    'subject': 'su',
-    'keyword': 'kw',
-    'year': 'yr'
+# Search index code -> brief record field, shown as "<code>_new" next to the original value
+RETRIEVED_FIELDS: Dict[str, str] = {
+    'ti': 'title',
+    'au': 'creator',
+    'la': 'language',
+    'pb': 'publisher',
+    'pl': 'publicationPlace',
+    'yr': 'machineReadableDate',
+    'bn': 'isbns',
+    'pn': 'contributor',
+    'in': 'issns'
 }
 
 # HTTP Headers

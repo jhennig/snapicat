@@ -287,14 +287,15 @@ export OCLC_WSKEY="your-oclc-wskey"
 export OCLC_SECRET="your-oclc-secret"
 export AZURE_CLIENT_ID="your-azure-client-id"
 export AZURE_TENANT_ID="your-azure-tenant-id"
-export CORS_ORIGINS="https://your-frontend.com,https://staging.your-app.com,http://localhost:5174"
-export HOST="your_host"
-export PORT="your_port"
-export AUTO_RELOAD="true"
+export CORS_ORIGINS="https://your-frontend.com,http://localhost:5174"
+export HOST="127.0.0.1"
+export PORT="8080"
+export AUTO_RELOAD="false"
 
-# By default host is set to 0.0.0.0, port is set to 8080 and cors allows all origins if their env variables are not defined
-# By default AUTO_RELOAD is set as true for development purposes, set it to "false" for production server
-# By default CORS is set to `*`, i.e. if no value added in CORS_ORIGINS for env, then it will allow all origins
+# Defaults: HOST is 127.0.0.1 (only this computer can connect), PORT is 8080,
+# AUTO_RELOAD is false, and CORS_ORIGINS is http://localhost:5174.
+# Only set HOST to 0.0.0.0 behind HTTPS and a firewall. Set AUTO_RELOAD to "true" only for development.
+# Credentials (cookies) are never allowed by CORS; the client sends its token in a header.
 
 # Option 2: Create a .env file in apps/server (recommended)
 # The standalone server automatically loads .env files
@@ -302,15 +303,12 @@ echo 'OCLC_WSKEY="your-oclc-wskey"' > .env
 echo 'OCLC_SECRET="your-oclc-secret"' >> .env
 echo 'AZURE_CLIENT_ID="your-azure-client-id"' >> .env
 echo 'AZURE_TENANT_ID="your-azure-tenant-id"' >> .env
-echo 'CORS_ORIGINS="https://your-frontend.com,https://staging.your-app.com,http://localhost:5174"' >> .env
-echo 'HOST="your_host"' >> .env
-echo 'PORT="your_port"' >> .env
-echo 'AUTO_RELOAD="true"' >> .env
+echo 'CORS_ORIGINS="http://localhost:5174"' >> .env
 
 # Run the server (app lives in root app.py)
 python app.py
 
-# Or for production:
+# Or for production, behind HTTPS and a firewall:
 uvicorn app:app --host 0.0.0.0 --port 8080 --workers 4
 ```
 

@@ -97,7 +97,7 @@ def stub_handler(monkeypatch, service):
         return {"roles": ["BPLOCLC.User"]}
 
     monkeypatch.setattr(handler, "validate_token", allow)
-    monkeypatch.setattr(handler, "OCLCTokenManager", lambda: None)
+    monkeypatch.setattr(handler, "get_token_manager", lambda: None)
     monkeypatch.setattr(handler, "OCLCService", lambda token_manager: service)
 
     def set_result(content, missing):
