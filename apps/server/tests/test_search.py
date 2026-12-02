@@ -15,7 +15,7 @@ from src.shared.oclc_service import QueryError
     [
         ({"rowId": 1, "ti": "Dune", "au": "Herbert", "!barcode": "123"}, "", "ti:Dune AND au:Herbert"),
         ({"ti": "Dune", "au": "  "}, "", "ti:Dune"),
-        ({"yr": "1965"}, "", "kw:book AND yr:1965"),
+        ({"yr": "1965", "ti": "Dune", "au": "Herbert"}, "", "ti:Dune AND yr:1965 AND au:Herbert"),
         ({"ti": "War & Peace"}, "", "ti:War %26 Peace"),
         ({"ti": "Dune", "au": "Herbert"}, "ti:{} AND au:{}", "ti:Dune AND au:Herbert"),
     ],
@@ -53,6 +53,7 @@ def test_removes_blank_placeholders(service, criteria, custom_query, expected):
         ({"ti": ""}, "AND la:eng"),
         ({"au": "Herbert"}, "ti:{} NOT au:{}"),
         ({"NOT au:": "Herbert"}, ""),
+        ({"yr": "1965"}, ""),
     ],
 )
 def test_skips_rows_with_nothing_safe_to_search(service, criteria, custom_query):
@@ -82,6 +83,16 @@ def test_skipped_row_shows_error_without_contacting_oclc(service):
 )
 def test_keeps_custom_query_meaning(service, custom_query, expected):
     assert service._build_search_query({"ti": "Dune"}, custom_query) == expected
+
+
+def test_weak_fields_are_still_searched(service):
+    """Language and year alone can match unrelated records; confidence scores should flag these."""
+    assert service._build_search_query({"yr": "1965", "la": "eng"}, "") == "la:eng AND yr:1965"
+
+
+def test_restricted_first_field_with_or_keeps_order(service):
+    query = service._build_search_query({"yr": "1965", "OR ti:": "Dune"}, "")
+    assert query == "kw:book AND yr:1965 OR ti:Dune"
 
 
 def test_accepts_documented_operator_keys(service):
